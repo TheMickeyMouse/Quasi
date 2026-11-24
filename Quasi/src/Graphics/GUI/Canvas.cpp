@@ -517,12 +517,34 @@ namespace Quasi::Graphics {
         // The, quick brown-fox  jumped! over the   lazy "dog".
         // [--][----][--------][-------][---][--][-----][-----]
         // the edges of these words will be tested for wrapping.
+
         float lineWidth = 0.0f, wordWidth = 0.0f;
-        usize lineBeg = 0, wordBeg = 0;
-        for (usize i = 0; i < text.Length(); i++) {
+        usize lineBeg = 0, wordBeg = 0, i;
+        const auto TRY_ADD_WORD = [&] {
+            if (lineWidth + wordWidth > align.rect.x) {
+                lineBreaks.Push({ text.Substr(lineBeg, wordBeg - lineBeg), lineWidth });
+                i = wordBeg;
+                lineWidth = 0.0;
+
+                // make sure the beginning of a line ISN'T whitespace
+                while (Chr::IsWhitespace(text[++i])) {}
+                lineBeg = wordBeg = i;
+                wordWidth = font.CalcCharWidth(text[i]) * relativeFontSize;
+                return false;
+            } else {
+                lineWidth += wordWidth;
+                wordWidth = 0.0f;
+                wordBeg = i;
+                // dont make consecutive spaces count as separate words
+                while (Chr::IsWhitespace(text[++i])) {}
+                --i;
+            }
+            return true;
+        };
+        for (i = 0; i < text.Length(); i++) {
             const char c = text[i];
             if (c == '\n') {
-                const Str line = text.Substr(lineBeg, i - lineBeg);
+                const Str line = text.Substr(lineBeg, i - lineBeg).TrimEnd();
                 lineBreaks.Push({ line, font.CalcTextWidth(line) * relativeFontSize });
                 lineBeg = i + 1;
                 wordWidth = 0.0f;
@@ -532,29 +554,12 @@ namespace Quasi::Graphics {
             // the following only detects word wraps
 
             if (Chr::IsWhitespace(c)) { // end of the word
-                if (lineWidth + wordWidth > align.rect.x) {
-                    lineBreaks.Push({ text.Substr(lineBeg, wordBeg - lineBeg), lineWidth });
-                    i = wordBeg;
-                    lineWidth = 0.0;
-
-                    // make sure the beginning of a line ISN'T whitespace
-                    while (Chr::IsWhitespace(text[++i])) {}
-                    lineBeg = wordBeg = i;
-                    wordWidth = font.CalcCharWidth(text[i]) * relativeFontSize;
-                    --i;
-                    continue;
-                } else {
-                    lineWidth += wordWidth;
-                    wordWidth = 0.0f;
-                    wordBeg = i;
-                    // dont make consecutive spaces count as separate words
-                    while (Chr::IsWhitespace(text[++i])) {}
-                    --i;
-                }
+                if (!TRY_ADD_WORD()) continue;
             }
             wordWidth += font.CalcCharWidth(c) * relativeFontSize;
         }
         {
+            TRY_ADD_WORD();
             const Str lastLine = text.Substr(lineBeg);
             lineBreaks.Push({ lastLine, font.CalcTextWidth(lastLine) * relativeFontSize });
         }
@@ -579,7 +584,7 @@ namespace Quasi::Graphics {
 
         const u32 horizontalAlignment = align.alignment & TextAlign::ALIGN_MASK;
 
-        usize i = 0;
+        usize j = 0;
         for (const auto [line, width] : lineBreaks) {
             float beginOffset = 0;
             switch (horizontalAlignment) {
@@ -592,7 +597,7 @@ namespace Quasi::Graphics {
                     break;
                 }
                 case TextAlign::JUSTIFY: {
-                    if (i == lineBreaks.Length() - 1) {
+                    if (j == lineBreaks.Length() - 1) {
                         DrawTextLine(batch, line, relativeFontSize, pen, align.letterSpacing, font);
                     } else {
                         DrawTextJustify(batch, line, relativeFontSize, pen, align.letterSpacing, align.rect.x, font);
@@ -602,7 +607,7 @@ namespace Quasi::Graphics {
                 default:;
             }
             pen.y += flipText ? lineHeight : -lineHeight;
-            ++i;
+            ++j;
         }
     }
 

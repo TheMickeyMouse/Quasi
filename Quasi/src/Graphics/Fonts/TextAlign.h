@@ -5,7 +5,7 @@ namespace Quasi::Graphics {
     struct Glyph;
 
     struct TextAlign {
-        enum AlignOptions {
+        enum AlignOptions : u8 {
             LEFT    = 1 << 0,
             RIGHT   = 1 << 1,
             JUSTIFY = LEFT | RIGHT,
