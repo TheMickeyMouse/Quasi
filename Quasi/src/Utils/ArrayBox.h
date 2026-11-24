@@ -15,23 +15,45 @@ namespace Quasi {
     public:
         ArrayBox() : buf(nullptr), size(0) {}
         ArrayBox(Nullptr) : buf(nullptr), size(0) {}
+        ArrayBox(ArrayBox&& box) noexcept { this->MoveConstructOp(box); }
+        ArrayBox& operator=(ArrayBox&& box) noexcept { this->MoveAssignOp(box); return *this; }
         using IResource<Span<T>, ArrayBox>::IResource;
         using IResource<Span<T>, ArrayBox>::operator=;
 
-        static ArrayBox Allocate      (usize amt) { return { Memory::AllocateArray<T>(amt), amt }; }
-        static ArrayBox AllocateUninit(usize amt) { return { Memory::AllocateArrayUninit<T>(amt), amt }; }
+        static ArrayBox Allocate(usize amt) {
+            T* buf = (T*)Memory::AllocateRaw(sizeof(T) * amt);
+            Memory::RangeConstruct(buf, T {}, amt);
+            return { buf, amt };
+        }
+        static ArrayBox AllocateUninit(usize amt) {
+            T* buf = (T*)Memory::AllocateRaw(sizeof(T) * amt);
+            return { buf, amt };
+        }
         template <usize N>
         static ArrayBox Build(T (&&arr) [N]) {
-            T* buf = Memory::AllocateArrayUninit<T>(N);
+            T* buf = Memory::AllocateRaw(sizeof(T) * N);
             for (usize i = 0; i < N; ++i)
                 Memory::ConstructMoveAt(&buf[i], std::move(arr[i]));
             return { buf, N };
         }
         static ArrayBox Own(T* data, usize len) { return { data, len }; }
         static ArrayBox Own(Span<T> data) { return { data.Data(), data.Length() }; }
-        static ArrayBox Copy(Span<const T> data) { return data.CollectArrayBox(); }
+        static ArrayBox New(Span<const T> data) {
+            ArrayBox array = AllocateUninit(data.Length());
+            Memory::RangeConstructCopyNoOverlap(array.buf, data.Data(), data.Length());
+            return array;
+        }
+        static ArrayBox MoveNew(Span<T> data) {
+            ArrayBox array = AllocateUninit(data.Length());
+            Memory::RangeConstructMoveNoOverlap(array.buf, data.Data(), data.Length());
+            return array;
+        }
     protected:
-        void CloseImpl() { Memory::Free(buf); buf = nullptr; size = 0; }
+        void CloseImpl() {
+            Memory::RangeDestruct(buf, size);
+            Memory::Free(buf);
+            buf = nullptr; size = 0;
+        }
 
         RemRef<T>* DataImpl() { return buf; }
         const RemRef<T>* DataImpl() const { return buf; }
@@ -68,7 +90,7 @@ namespace Quasi {
         explicit operator bool() const { return buf != nullptr; }
     };
 
-    template <class T, class A> ArrayBox<T> Box<T, A>::IntoArrayBox() {
+    template <class T> ArrayBox<T> Box<T>::IntoArrayBox() {
         return ArrayBox<T>::Own(Release(), 1);
     }
 }

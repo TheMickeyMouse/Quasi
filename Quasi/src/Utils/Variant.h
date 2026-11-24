@@ -35,13 +35,13 @@ namespace Quasi {
             return super().template VisitImpl<R>((decltype(visitor))visitor);
         }
         template <class R = void> R Visit(auto&&... visitors) const {
-            return Visit<R>(Combinate::Overload { (decltype(visitors))visitors... });
+            return Visit<R>(Fns::Overload { (decltype(visitors))visitors... });
         }
         template <class R = void> R VisitMut(auto&& visitor) {
             return super().template VisitMutImpl<R>((decltype(visitor))visitor);
         }
         template <class R = void> R VisitMut(auto&&... visitors) {
-            return VisitMut<R>(Combinate::Overload { (decltype(visitors))visitors... });
+            return VisitMut<R>(Fns::Overload { (decltype(visitors))visitors... });
         }
     };
 
@@ -142,6 +142,10 @@ namespace Quasi {
         }
 
         ~Variant() { VisitMutImpl(Operators::Destructor {}); }
+
+        bool operator==(const Variant& v) const {
+            return tag == v.tag && VisitImpl<bool>([&] <class X> (const X& x) { return x == v.inner.template As<X>(); });
+        }
 
         template <class T> void Set(T t) { *this = std::move(t); }
     };

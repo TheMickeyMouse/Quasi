@@ -21,6 +21,12 @@ namespace Quasi::Graphics {
         // TODO
     }
 
+    void UIMesh::SetColor(const Math::fColor& c) {
+        for (UIVertex& v : vertices) {
+            v.Color = c;
+        }
+    }
+
     void UIMesh::FillGradient(const Gradient& g) {
         for (UIVertex& v : vertices) {
             v.Color = g.At(v.Position);
@@ -43,20 +49,19 @@ namespace Quasi::Graphics {
         varray.Bind();
         varray.AddBuffer(vbo, UIVertex::VERTEX_LAYOUT);
 
-        screenTexture = Texture2D::New(nullptr, screenSize);
-        screenBuffer = FrameBuffer::With(screenTexture);
+        SetCanvasSize(screenSize);
 
         shaderStd = Shader::New(
             "#version 450 core\n"
             "layout (location = 0) in vec2 position;"
             "layout (location = 1) in vec2 texCoord;"
             "layout (location = 2) in vec4 color;"
-            "layout (location = 3) in vec4 stuv;"
+            "layout (location = 3) in vec3 uv;"
             "layout (location = 4) in int renderPrim;"
             ""
             "out vec4 vColor;"
             "out vec2 vTexCoord;"
-            "out vec4 vSTUV;"
+            "out vec3 vUV;"
             "flat out int vRenderPrim;"
             ""
             "uniform mat4 u_projection;"
@@ -65,7 +70,7 @@ namespace Quasi::Graphics {
             "    gl_Position = u_projection * vec4(position, 0.0, 1.0);"
             "    vColor = color;"
             "    vTexCoord = texCoord;"
-            "    vSTUV = stuv;"
+            "    vUV = uv;"
             "    vRenderPrim = renderPrim;"
             "}\n",
             "#version 450 core\n"
@@ -74,23 +79,23 @@ namespace Quasi::Graphics {
             ""
             "in vec4 vColor;"
             "in vec2 vTexCoord;"
-            "in vec4 vSTUV;"
+            "in vec3 vUV;"
             "flat in int vRenderPrim;"
             "layout (binding = 0) uniform sampler2D u_textures[8];"
             ""
             "void main() {"
             "    bool invert = (vRenderPrim & 8) == 8;"
-            "    int samplerID = (vRenderPrim >> 4) - 1, prim = vRenderPrim & 7;"
+            "    int samplerID = ((vRenderPrim >> 4) & 0xF) - 1, prim = vRenderPrim & 7;"
             "    vec4 color = vColor;"
             "    if (samplerID != -1) color *= texture(u_textures[samplerID], vTexCoord);"
             "    switch (prim) {"
             "        case 1: {"
-            "            float dist = 1 - length(vSTUV.xy);"
+            "            float dist = 1 - length(vUV.xy);"
             "            color.a *= clamp(0.5 + dist / fwidth(dist), 0.0, 1.0);"
             "            break;"
             "        }"
             "        case 2: {"
-            "            float dist = (1 - vSTUV.z) * 0.5f - abs(length(vSTUV.xy) - (vSTUV.z + 1) * 0.5);"
+            "            float dist = (1 - vUV.z) * 0.5f - abs(length(vUV.xy) - (vUV.z + 1) * 0.5);"
             "            color.a *= clamp(0.5 + dist / fwidth(dist), 0.0, 1.0);"
             "            break;"
             "        }"
@@ -109,7 +114,7 @@ namespace Quasi::Graphics {
             // "            break;"
             // "        }"
             "        case 6: {"
-            "           float distance = texture(u_textures[vRenderPrim >> 8], vSTUV.xy).r - 0.5;"
+            "           float distance = texture(u_textures[vRenderPrim >> 8], vUV.xy).r - 0.5;"
             "           float ds = fwidth(distance);"
             "           color.a *= clamp(0.5 + distance / ds, 0.0, 1.0);"
             "           break;"
@@ -219,6 +224,23 @@ namespace Quasi::Graphics {
         DrawRect(rect);
     }
 
+    void Canvas::DrawPolygon(Span<const Math::fv2> points) {
+        if (NeedDrawFill()) {
+            Batch batch = NewBatch();
+            batch.SetFill();
+            for (const auto& p : points) {
+                batch.Point(p);
+            }
+            batch.TriFan(points.Length());
+        }
+        if (NeedDrawStroke()) {
+            Path path = NewPath(CLOSED_CURVE);
+            for (const auto& p : points) {
+                path.AddPoint(p);
+            }
+        }
+    }
+
     void Canvas::DrawRect(const Math::fRect2D& rect) {
         if (NeedDrawFill()) {
             Batch b = NewBatch();
@@ -246,8 +268,11 @@ namespace Quasi::Graphics {
 
     void Canvas::DrawRoundedRect(const Math::fRect2D& rect, float radius) {
         radius = std::min(radius, std::min(rect.Width(), rect.Height()) * 0.5f);
-        if (NeedDrawFill())
-            DrawSimpleRoundedRect(rect, radius, drawAttr.fillColor);
+        if (NeedDrawFill()) {
+            Batch batch = NewBatch();
+            batch.SetFill();
+            DrawSimpleRoundedRect(batch, rect, radius);
+        }
         if (NeedDrawStroke()) {
             const Math::fRect2D inner = rect.Inset(radius);
             Batch batch = NewBatch();
@@ -435,52 +460,43 @@ namespace Quasi::Graphics {
         DrawLineCap(end,  -tangent);
     }
 
-    void Canvas::DrawMesh(const UIMesh& mesh) {
-        DestinationMesh()->Add(mesh);
+    void Canvas::DrawMesh(const UIMesh& mesh, const Math::fv2& pos, const Math::fv2& scale, const Option<Math::fColor>& fillColor) {
+        Batch b = NewBatch();
+        for (auto v : mesh.vertices) {
+            v.Position = TransformToWorldSpace(v.Position * scale + pos);
+            if (fillColor) v.Color = *fillColor;
+            b.PushV(v);
+        }
+        b.PushIs(mesh.indices);
     }
 
-    void Canvas::DrawTexture(const Texture2D& texture, const Math::fv2& pos, const Math::fv2& size, bool center, const SpriteOptions& options) {
+    void Canvas::DrawTexture(const SubTexture& texture, const Math::fv2& pos, const Math::fv2& size, bool center, const SpriteOptions& options) {
         const Math::fRect2D rect = center ?
             Math::fRect2D::FromCenter(pos, size) :
             Math::fRect2D::FromSize  (pos, size);
         DrawTextureEx(texture, rect, options);
     }
 
-    void Canvas::DrawTextureW(const Texture2D& texture, const Math::fv2& pos, float w, bool center, const SpriteOptions& options) {
-        return DrawTexture(texture, pos, { w, w / texture.size.AspectRatio() }, center, options);
+    void Canvas::DrawTexture(const SubTexture& texture, const Math::fv2& pos, float wOrh, bool useWidth, bool center, const SpriteOptions& options) {
+        const Math::fv2 size = {
+            useWidth ? wOrh : wOrh * texture.Size().AspectRatio(),
+            useWidth ? wOrh / texture.Size().AspectRatio() : wOrh
+        };
+        return DrawTexture(texture, pos, size, center, options);
     }
 
-    void Canvas::DrawTextureH(const Texture2D& texture, const Math::fv2& pos, float h, bool center,
-        const SpriteOptions& options) {
-        return DrawTexture(texture, pos, { h * texture.size.AspectRatio(), h }, center, options);
-    }
-
-    void Canvas::DrawTextureEx(const Texture2D& texture, const Math::fRect2D& rect, const SpriteOptions& options) {
-        DrawSTextureEx({ texture, options.mask }, rect, options.tint);
-    }
-
-    void Canvas::DrawSTexture(const SubTexture& subtex, const Math::fv2& pos, const Math::fv2& size, bool center, const Math::fColor& tint) {
-        const Math::fRect2D rect = center ?
-            Math::fRect2D::FromCenter(pos, size) :
-            Math::fRect2D::FromSize  (pos, size);
-        DrawSTextureEx(subtex, rect, tint);
-    }
-
-    void Canvas::DrawSTextureW(const SubTexture& subtex, const Math::fv2& pos, float w, bool center, const Math::fColor& tint) {
-        const Math::fv2 subImgSize = subtex.tex->Size().As<float>() * subtex.rect.Size();
-        return DrawSTexture(subtex, pos, { w, w / subImgSize.AspectRatio() }, center, tint);
-    }
-
-    void Canvas::DrawSTextureH(const SubTexture& subtex, const Math::fv2& pos, float h, bool center, const Math::fColor& tint) {
-        const Math::fv2 subImgSize = subtex.tex->Size().As<float>() * subtex.rect.Size();
-        return DrawSTexture(subtex, pos, { h * subImgSize.AspectRatio(), h }, center, tint);
-    }
-
-    void Canvas::DrawSTextureEx(const SubTexture& subtex, const Math::fRect2D& rect, const Math::fColor& tint) {
+    void Canvas::DrawTextureEx(const SubTexture& texture, const Math::fRect2D& rect, const SpriteOptions& options) {
         Batch batch = NewBatch();
-        batch.SetColor(tint);
-        batch.SetTexture(subtex.tex->rendererID);
-        DrawSimpleTexRect(batch, rect, subtex.rect);
+        batch.SetColor(options.tint);
+        batch.SetTexture(texture.tex->rendererID);
+        DrawSimpleTexRect(batch, rect, texture.rect);
+    }
+
+    void Canvas::DrawRoundedTexture(const SubTexture& texture, const Math::fRect2D& rect, float radius, const SpriteOptions& options) {
+        Batch batch = NewBatch();
+        batch.SetColor(options.tint);
+        batch.SetTexture(texture.tex->rendererID);
+        DrawSimpleRoundedTexRect(batch, radius, rect, texture.rect);
     }
 
     void Canvas::DrawText(Str text, float fontSize, const Math::fv2& pos, const TextAlign& align) {
@@ -489,11 +505,6 @@ namespace Quasi::Graphics {
         const float pointScale = fontSize / (float)font.FontSize();
         const float relativeFontSize = pointScale * 64.0f;
         const float lineHeight = (float)font.GetMetric().fontHeight * pointScale * align.lineSpacing;
-
-        const Texture2D& fontAtlas = font.GetTexture();
-        Batch batch = NewBatch();
-        batch.SetStroke();
-        batch.SetTexture(fontAtlas.rendererID);
 
         Math::fv2 pen = pos;
 
@@ -568,9 +579,9 @@ namespace Quasi::Graphics {
 
         if (!flipText) {
             switch (align.alignment & TextAlign::VMASK) {
-                case TextAlign::VTOP:    pen.y += align.rect.y - totalHeight; break;
-                case TextAlign::VCENTER: pen.y += 0.5f * (align.rect.y - totalHeight); break;
-                case TextAlign::VBOTTOM: break;
+                case TextAlign::VTOP:    break;
+                case TextAlign::VCENTER: pen.y -= 0.5f * (align.rect.y - totalHeight); break;
+                case TextAlign::VBOTTOM: pen.y -= align.rect.y - totalHeight; break;
                 default:;
             }
         } else {
@@ -584,9 +595,25 @@ namespace Quasi::Graphics {
 
         const u32 horizontalAlignment = align.alignment & TextAlign::ALIGN_MASK;
 
+        if (align.alignment & TextAlign::CLIP) {
+            ForceDrawCurrentBatch();
+            Render::EnableScissor();
+            Math::iRect2D rect = Math::fRect2D::FromSize(transform * pos, transform.MulD(align.rect)).As<int>();
+            if (flipText) {
+                const int ymin = rect.min.y, h = (int)-viewport.Height();
+                rect.min.y = h - rect.max.y;
+                rect.max.y = h - ymin;
+            }
+            Render::SetScissorRect(rect);
+        }
+
+        Batch batch = NewBatch();
+        batch.SetStroke();
+        batch.SetSDF(font.GetTexture().rendererID);
         usize j = 0;
         for (const auto [line, width] : lineBreaks) {
             float beginOffset = 0;
+            if (!flipText) pen.y -= lineHeight;
             switch (horizontalAlignment) {
                 case TextAlign::RIGHT: case TextAlign::CENTER: {
                     beginOffset = (align.rect.x - width) * (horizontalAlignment == TextAlign::CENTER ? 0.5f : 1.0f);
@@ -609,13 +636,10 @@ namespace Quasi::Graphics {
             pen.y += flipText ? lineHeight : -lineHeight;
             ++j;
         }
-    }
 
-    void Canvas::ShowHitboxes() {
-        Batch b = NewBatch();
-        b.SetColor({ 1, 0.1f });
-        for (Ref i : interactables) {
-            DrawSimpleRect(b, i->hitbox);
+        if (align.alignment & TextAlign::CLIP) {
+            ForceDrawCurrentBatch();
+            Render::DisableScissor();
         }
     }
 
@@ -637,8 +661,7 @@ namespace Quasi::Graphics {
     }
     void Canvas::Batch::SetPrimAndStyle(u32 primAndStyle) { storedPoint.RenderPrim = primAndStyle; }
     void Canvas::Batch::SetPosition(const Math::fv2& point) { storedPoint.Position = canvas.TransformToWorldSpace(point); }
-    void Canvas::Batch::SetUV(float u, float v) { storedPoint.STUV = { u, v, 0, 0 }; }
-    void Canvas::Batch::SetSTUV(float s, float t, float u, float v) { storedPoint.STUV = { s, t, u, v }; }
+    void Canvas::Batch::SetUV(float u, float v, float w) { storedPoint.UV = { u, v, w }; }
     void Canvas::Batch::SetTextureCoord(float u, float v) { storedPoint.TexCoord = { u, v }; }
 
     void Canvas::Batch::SetTexture(GraphicsID textureID) {
@@ -648,18 +671,22 @@ namespace Quasi::Graphics {
 
     void Canvas::Batch::SetSDF(GraphicsID sdf) {
         SetPrim(UIRender::SDF);
-        storedPoint.RenderPrim &= ~UIRender::TEXTURE_ID_MASK;
         storedPoint.RenderPrim &= ~UIRender::SDF_ID_MASK;
         storedPoint.RenderPrim |= UIRender::SDF_ID * RegTexture(sdf);
     }
 
     u32 Canvas::Batch::RegTexture(GraphicsID textureID) {
-        OptionUsize samplerSlot = Spans::Slice(canvas.textures, canvas.usedTextures).Find(textureID);
+        if (textureID == GraphicsNoID) return -1;
+
+        OptionUsize samplerSlot = Spans::Slice(canvas.textures, canvas.usedTextures).FindIndex(textureID);
 
         if (samplerSlot) return (u32)*samplerSlot;
 
-        if (canvas.usedTextures >= MAX_TEXTURE_SAMPLERS)
+        if (canvas.usedTextures >= MAX_TEXTURE_SAMPLERS) {
             canvas.ForceDrawCurrentBatch();
+            Reload();
+        }
+
         canvas.textures[canvas.usedTextures] = textureID;
 
         GL::ActiveTexture(GL::TEXTURE0 + canvas.usedTextures);
@@ -680,21 +707,21 @@ namespace Quasi::Graphics {
 
     void Canvas::Batch::PointCirc(const Math::fv2& position, float u, float v) {
         SetPosition(position);
-        storedPoint.STUV = { u, v, 0, 0 };
+        storedPoint.UV = { u, v, 0 };
         SetPrim(UIRender::CIRCLE);
         Push();
     }
 
     void Canvas::Batch::PointArc(const Math::fv2& position, float u, float v, float radiusRatio) {
         SetPosition(position);
-        storedPoint.STUV = { u, v, radiusRatio, 0 };
+        storedPoint.UV = { u, v, radiusRatio };
         SetPrim(UIRender::ARC);
         Push();
     }
 
     void Canvas::Batch::PointQBezGeneric(const Math::fv2& position, float u, float v, bool flip) {
         SetPosition(position);
-        storedPoint.STUV = { u, v, 0, 0 };
+        storedPoint.UV = { u, v, 0 };
         SetPrim((UIRender::QBEZ | (flip << 3)));
         Push();
     }
@@ -704,7 +731,7 @@ namespace Quasi::Graphics {
     void Canvas::Batch::PointQBezC(const Math::fv2& position, bool flip) { PointQBezGeneric(position, 1,    1, flip); }
     void Canvas::Batch::PointQTriple(const Math::fv2& position, bool innerSide) {
         PointQDoubleS(position, innerSide);
-        storedPoint.STUV = { 1, 1, 0, 0 };
+        storedPoint.UV = { 1, 1, 0 };
         Push();
     }
 
@@ -712,7 +739,7 @@ namespace Quasi::Graphics {
         SetPosition(position);
         storedPoint.RenderPrim = UIRender::PLAIN;
         Push();
-        storedPoint.STUV = {};
+        storedPoint.UV = {};
         storedPoint.RenderPrim = UIRender::QBEZ | (innerSide << 3);
         Push();
     }
@@ -722,7 +749,7 @@ namespace Quasi::Graphics {
         storedPoint.RenderPrim = UIRender::PLAIN;
         Push();
         storedPoint.RenderPrim = UIRender::QBEZ | (innerSide << 3);
-        storedPoint.STUV = { 1, 1, 0, 0 };
+        storedPoint.UV = { 1, 1, 0 };
         Push();
     }
 
@@ -731,7 +758,7 @@ namespace Quasi::Graphics {
         storedPoint.RenderPrim = UIRender::PLAIN;
         Push();
         storedPoint.RenderPrim = UIRender::QBEZ | (innerSide << 3);
-        storedPoint.STUV = { 0.5f, 0, 0, 0 };
+        storedPoint.UV = { 0.5f, 0, 0 };
         Push();
     }
 
@@ -740,13 +767,13 @@ namespace Quasi::Graphics {
         storedPoint.RenderPrim = UIRender::QBEZ | (innerSide << 3);
         offset = mesh.vertices.Length();
         for (usize i = 0; i < bezpoints.Length() / 2; ++i) {
-            storedPoint.STUV = { 0, 0, 0, 0 };
+            storedPoint.UV = { 0, 0, 0 };
             Push();
             SetPosition(bezpoints[2 * i + 1]);
-            storedPoint.STUV = { 0.5f, 0, 0, 0 };
+            storedPoint.UV = { 0.5f, 0, 0 };
             Push();
             SetPosition(bezpoints[2 * i + 2]);
-            storedPoint.STUV = { 1, 1, 0, 0 };
+            storedPoint.UV = { 1, 1, 0 };
             Push();
             Tri(3 * i, 3 * i + 1, 3 * i + 2);
         }
@@ -811,7 +838,6 @@ namespace Quasi::Graphics {
             yTop = yBtm + dim.y;
         }
 
-        SetSDF(atlas.rendererID);
         SetUV(uv.min.x, uv.min.y);
         Push({ start.x,         yBtm });
         SetUV(uv.max.x, uv.min.y);
@@ -835,11 +861,14 @@ namespace Quasi::Graphics {
     void Canvas::DrawSimpleLine(const Math::fv2& start, const Math::fv2& end, const Math::fv2& tangent) {
         Batch batch = NewBatch();
         batch.SetStroke();
-        const Math::fv2 normal = tangent.Perpend() * drawAttr.strokeWeight;
-        batch.Point(start + normal);
-        batch.Point(end   + normal);
-        batch.Point(end   - normal);
-        batch.Point(start - normal);
+
+        const float feather = GetFeather();
+        const float u = 1.0f + feather / drawAttr.strokeWeight;
+        const Math::fv2 normal = tangent.Perpend() * (drawAttr.strokeWeight + feather);
+        batch.PointCirc(start + normal, +u, 0);
+        batch.PointCirc(end   + normal, +u, 0);
+        batch.PointCirc(end   - normal, -u, 0);
+        batch.PointCirc(start - normal, -u, 0);
         batch.Quad(0, 1, 2, 3);
     }
 
@@ -849,11 +878,15 @@ namespace Quasi::Graphics {
         // no need to draw flat caps: theyre done by default
         switch (drawAttr.drawStyle & UIRender::CAP_MASK) {
             case UIRender::ROUND_CAP: {
-                const Math::fv2 tangentR2 = tangent * (Math::ROOT_2 * drawAttr.strokeWeight), normalR2 = tangentR2.Perpend();
-                batch.PointCirc(point - tangentR2, +1, +1);
-                batch.PointCirc(point + normalR2,  -1, +1);
-                batch.PointCirc(point - normalR2,  +1, -1);
-                batch.Tri(0, 1, 2);
+                const float feather = GetFeather(), u = 1 + feather / drawAttr.strokeWeight;
+                const Math::fv2 t = tangent * (drawAttr.strokeWeight + feather);
+                const Math::fv2 normal = t.Perpend(), L = point - normal, R = point + normal;
+
+                batch.PointCirc(L, -u, 0);
+                batch.PointCirc(R, +u, 0);
+                batch.PointCirc(L - t, -u, +u);
+                batch.PointCirc(R - t, +u, +u);
+                batch.Quad(0, 1, 3, 2);
                 break;
             }
             case UIRender::SQUARE_CAP:  {
@@ -963,13 +996,14 @@ namespace Quasi::Graphics {
 
     void Canvas::DrawSimpleCircle(const Math::fv2& center, float radius, const Math::fColor& color) {
         Batch batch = NewBatch();
-        static constexpr float R2 = Math::ROOT_2;
-        const float diagonal = R2 * radius;
         batch.SetColor(color);
-        batch.PointCirc({ center.x + diagonal, center.y }, +R2, 0);
-        batch.PointCirc({ center.x, center.y + diagonal }, 0, +R2);
-        batch.PointCirc({ center.x - diagonal, center.y }, -R2, 0);
-        batch.PointCirc({ center.x, center.y - diagonal }, 0, -R2);
+
+        const float feather = GetFeather(),
+                    R = radius + feather, u = R / radius;
+        batch.PointCirc({ center.x + R, center.y + R }, +u, +u);
+        batch.PointCirc({ center.x + R, center.y - R }, +u, -u);
+        batch.PointCirc({ center.x - R, center.y - R }, -u, -u);
+        batch.PointCirc({ center.x - R, center.y + R }, -u, +u);
         batch.Quad(0, 1, 2, 3);
     }
 
@@ -1035,27 +1069,31 @@ namespace Quasi::Graphics {
     }
 
     void Canvas::DrawCircularArcCCW(const Math::fv2& center, const Math::Rotor2D& mid, Math::Rotor2D step, float radius, float thickness, const Math::fColor& color) {
-        const float innerRadius = radius - thickness;
         if (step.Cos() < 0) {
             DrawQuarterArc(center, mid.RotateByInv(step), radius, thickness, color);
             step = step.RotateCW90();
             DrawQuarterArc(center, mid.RotateBy(step), radius, thickness, color);
         }
-        const float secant = Math::ROOT_2 / std::sqrt(1 + step.Cos()),
-                    outerRadius = secant * (radius + thickness),
-                    innerUV = innerRadius / (radius + thickness);
+
+        const float feather = GetFeather(),
+                    invR = 1 / (radius + thickness),
+                    innerRadius = std::max(0.0f, radius - thickness - feather),
+                    outerRadius = Math::ROOT_2 / std::sqrt(1 + step.Cos()) * (radius + thickness + feather),
+                    innerUV = innerRadius * invR, outerUV = outerRadius * invR,
+                    threshold = (radius - thickness) * invR;
+
         Batch batch = NewBatch();
         batch.SetColor(color);
         Math::fv2 fwd = mid.IHat();
-        batch.PointArc(center + fwd * innerRadius, innerUV, 0, innerUV);
-        batch.PointArc(center + fwd * outerRadius, secant,  0, innerUV);
+        batch.PointArc(center + fwd * innerRadius, innerUV, 0, threshold);
+        batch.PointArc(center + fwd * outerRadius, outerUV, 0, threshold);
         fwd = fwd.RotateBy(step);
-        const Math::fv2 iUV = step.IHat() * innerUV, sUV = step.IHat() * secant;
-        batch.PointArc(center + fwd * innerRadius, iUV.x, iUV.y, innerUV);
-        batch.PointArc(center + fwd * outerRadius, sUV.x, sUV.y, innerUV);
+        const Math::fv2 iUV = step.IHat() * innerUV, sUV = step.IHat() * outerUV;
+        batch.PointArc(center + fwd * innerRadius, iUV.x, iUV.y, threshold);
+        batch.PointArc(center + fwd * outerRadius, sUV.x, sUV.y, threshold);
         fwd = step.InvRotate(mid.IHat());
-        batch.PointArc(center + fwd * innerRadius, iUV.x, -iUV.y, innerUV);
-        batch.PointArc(center + fwd * outerRadius, sUV.x, -sUV.y, innerUV);
+        batch.PointArc(center + fwd * innerRadius, iUV.x, -iUV.y, threshold);
+        batch.PointArc(center + fwd * outerRadius, sUV.x, -sUV.y, threshold);
         batch.Quad(0, 1, 3, 2);
         batch.Quad(1, 0, 4, 5);
     }
@@ -1078,33 +1116,66 @@ namespace Quasi::Graphics {
         b.offset += 4;
     }
 
-    void Canvas::DrawSimpleRoundedRect(const Math::fRect2D& outer, float radius, const Math::fColor& color) {
-        const Math::fRect2D inner = outer.Inset(radius);
+    void Canvas::DrawSimpleRoundedRect(Batch& b, const Math::fRect2D& rect, float radius) {
+        const float feather = GetFeather(), u = 1 + feather / radius;
+        const Math::fRect2D inner = rect.Inset(radius), outer = rect.Extrude(feather);
+        // 0 2   6 4
+        // 1 3   7 5
+        //
+        // 9 B   F D
+        // 8 A   E C
+        b.PointCirc({ outer.min.x, outer.min.y }, -u, -u); // 0 (0)
+        b.PointCirc({ outer.min.x, inner.min.y }, -u,  0); // 1 (1)
+        b.PointCirc({ inner.min.x, outer.min.y },  0, -u); // 2 (2)
+        b.PointCirc({ inner.min.x, inner.min.y },  0,  0); // 3 (3)
+        b.PointCirc({ outer.max.x, outer.min.y }, +u, -u); // 4 (4)
+        b.PointCirc({ outer.max.x, inner.min.y }, +u,  0); // 5 (5)
+        b.PointCirc({ inner.max.x, outer.min.y },  0, -u); // 6 (6)
+        b.PointCirc({ inner.max.x, inner.min.y },  0,  0); // 7 (7)
+        b.PointCirc({ outer.min.x, outer.max.y }, -u, +u); // 8 (8)
+        b.PointCirc({ outer.min.x, inner.max.y }, -u,  0); // 9 (9)
+        b.PointCirc({ inner.min.x, outer.max.y },  0, +u); // A (10)
+        b.PointCirc({ inner.min.x, inner.max.y },  0,  0); // B (11)
+        b.PointCirc({ outer.max.x, outer.max.y }, +u, +u); // C (12)
+        b.PointCirc({ outer.max.x, inner.max.y }, +u,  0); // D (13)
+        b.PointCirc({ inner.max.x, outer.max.y },  0, +u); // E (14)
+        b.PointCirc({ inner.max.x, inner.max.y },  0,  0); // F (15)
+        b.TriStrip({{ 0,  1,  2,  3,  6,  7,  4,  5 }});
+        b.TriStrip({{ 1,  9,  3,  11, 7,  15, 5,  13 }});
+        b.TriStrip({{ 9,  8,  11, 10, 15, 14, 13, 12 }});
+    }
 
-        Batch batch = NewBatch();
-        batch.SetColor(color);
-        batch.Point({ inner.max.x, outer.max.y });
-        batch.Point({ inner.min.x, outer.max.y });
-        batch.Point({ outer.max.x, inner.max.y });
-        batch.Point({ outer.min.x, inner.max.y });
-        batch.Point({ outer.max.x, inner.min.y });
-        batch.Point({ outer.min.x, inner.min.y });
-        batch.Point({ inner.max.x, outer.min.y });
-        batch.Point({ inner.min.x, outer.min.y });
-        batch.TriStrip({{ 0, 1, 2, 3, 4, 5, 6, 7 }});
-        batch.PointCirc({ inner.min.x, outer.min.y }, 1, 0);
-        batch.PointCirc({ outer.min.x, inner.min.y }, 0, 1);
-        batch.PointCirc({ outer.min.x, outer.min.y }, 1, 1);
-        batch.PointCirc({ inner.max.x, outer.min.y }, 1, 0);
-        batch.PointCirc({ outer.max.x, inner.min.y }, 0, 1);
-        batch.PointCirc({ outer.max.x, outer.min.y }, 1, 1);
-        batch.PointCirc({ inner.min.x, outer.max.y }, 1, 0);
-        batch.PointCirc({ outer.min.x, inner.max.y }, 0, 1);
-        batch.PointCirc({ outer.min.x, outer.max.y }, 1, 1);
-        batch.PointCirc({ inner.max.x, outer.max.y }, 1, 0);
-        batch.PointCirc({ outer.max.x, inner.max.y }, 0, 1);
-        batch.PointCirc({ outer.max.x, outer.max.y }, 1, 1);
-        batch.Tri(8, 9, 10); batch.Tri(11, 12, 13); batch.Tri(14, 15, 16); batch.Tri(17, 18, 19);
+    void Canvas::DrawSimpleRoundedTexRect(Batch& b, float radius, const Math::fRect2D& rect, const Math::fRect2D& uv) {
+        const float feather = GetFeather(), u = 1 + feather / radius;
+        const Math::fRect2D
+            inner = rect.Inset(radius),
+            outer = rect.Extrude(feather),
+            innerUV = uv.Inset(uv.Size() * (radius / outer.Size())),
+            outerUV = uv;
+        // 0 2   6 4
+        // 1 3   7 5
+        //
+        // 9 B   F D
+        // 8 A   E C
+        b.SetTextureCoord(outerUV.min.x, outerUV.min.y); b.PointCirc({ outer.min.x, outer.min.y }, -u, -u); // 0 (0)
+        b.SetTextureCoord(outerUV.min.x, innerUV.min.y); b.PointCirc({ outer.min.x, inner.min.y }, -u,  0); // 1 (1)
+        b.SetTextureCoord(innerUV.min.x, outerUV.min.y); b.PointCirc({ inner.min.x, outer.min.y },  0, -u); // 2 (2)
+        b.SetTextureCoord(innerUV.min.x, innerUV.min.y); b.PointCirc({ inner.min.x, inner.min.y },  0,  0); // 3 (3)
+        b.SetTextureCoord(outerUV.max.x, outerUV.min.y); b.PointCirc({ outer.max.x, outer.min.y }, +u, -u); // 4 (4)
+        b.SetTextureCoord(outerUV.max.x, innerUV.min.y); b.PointCirc({ outer.max.x, inner.min.y }, +u,  0); // 5 (5)
+        b.SetTextureCoord(innerUV.max.x, outerUV.min.y); b.PointCirc({ inner.max.x, outer.min.y },  0, -u); // 6 (6)
+        b.SetTextureCoord(innerUV.max.x, innerUV.min.y); b.PointCirc({ inner.max.x, inner.min.y },  0,  0); // 7 (7)
+        b.SetTextureCoord(outerUV.min.x, outerUV.max.y); b.PointCirc({ outer.min.x, outer.max.y }, -u, +u); // 8 (8)
+        b.SetTextureCoord(outerUV.min.x, innerUV.max.y); b.PointCirc({ outer.min.x, inner.max.y }, -u,  0); // 9 (9)
+        b.SetTextureCoord(innerUV.min.x, outerUV.max.y); b.PointCirc({ inner.min.x, outer.max.y },  0, +u); // A (10)
+        b.SetTextureCoord(innerUV.min.x, innerUV.max.y); b.PointCirc({ inner.min.x, inner.max.y },  0,  0); // B (11)
+        b.SetTextureCoord(outerUV.max.x, outerUV.max.y); b.PointCirc({ outer.max.x, outer.max.y }, +u, +u); // C (12)
+        b.SetTextureCoord(outerUV.max.x, innerUV.max.y); b.PointCirc({ outer.max.x, inner.max.y }, +u,  0); // D (13)
+        b.SetTextureCoord(innerUV.max.x, outerUV.max.y); b.PointCirc({ inner.max.x, outer.max.y },  0, +u); // E (14)
+        b.SetTextureCoord(innerUV.max.x, innerUV.max.y); b.PointCirc({ inner.max.x, inner.max.y },  0,  0); // F (15)
+        b.TriStrip({{ 0,  1,  2,  3,  6,  7,  4,  5 }});
+        b.TriStrip({{ 1,  9,  3,  11, 7,  15, 5,  13 }});
+        b.TriStrip({{ 9,  8,  11, 10, 15, 14, 13, 12 }});
     }
 
     void Canvas::DrawSimpleVarRoundRect(const Math::fRect2D& outer, float tr, float br, float tl, float bl, const Math::fColor& color) {
@@ -1238,62 +1309,50 @@ namespace Quasi::Graphics {
         if (NoPointsYet()) return BeginLineSegment(point);
 
         const Math::fv2 tangent = lastPoint.Tangent(point);
-        canvas.DrawSimpleLine(lastPoint, point, tangent);
+        canvas->DrawSimpleLine(lastPoint, point, tangent);
         EndLineSegment(point, tangent);
     }
 
     bool Canvas::Path::NoPointsYet() {
-        return closing == OPEN_CURVE || closing == CLOSED_CURVE;
+        return stage == START;
     }
 
     void Canvas::Path::BeginLineSegment(const Math::fv2& p) {
-        switch (closing) {
-            case OPEN_CURVE:
-                // no points yet, encountered first point
-                lastPoint = p;
-                closing = OPEN_CURVE_SECOND_POINT;
-                break;
-            case CLOSED_CURVE:
-                // no points yet, but we need to store first point to close the curve
-                firstPoint = lastPoint = p;
-                closing = CLOSED_CURVE_SECOND_POINT;
-                break;
-            default:;
+        if (stage != START) return;
+
+        stage = FIRST;
+        if (close) {
+            // no points yet, but we need to store first point to close the curve
+            firstPoint = lastPoint = p;
+        } else {
+            // no points yet, encountered first point
+            lastPoint = p;
         }
     }
 
     void Canvas::Path::EndLineSegment(const Math::fv2& p, const Math::fv2& tangent) {
-        switch (closing) {
-            case OPEN_CURVE_SECOND_POINT: {
-                // we cap of the first point since we just left it
-                canvas.DrawLineCap(lastPoint, tangent);
-                lastPoint = p;
-                lastTangent = tangent;
-                closing = OPEN_CURVE_MIDDLE_POINT;
-                break;
-            }
-            case OPEN_CURVE_MIDDLE_POINT: {
-                // since we're in the middle, we now have to draw joins instead of caps
-                canvas.DrawLineJoin(lastPoint, lastTangent, tangent);
-                lastPoint = p;
-                lastTangent = tangent;
-                break;
-            }
-            case CLOSED_CURVE_SECOND_POINT: {
+        switch (stage) {
+            case START:         // no points yet
+            case END:   return; // done
+            case FIRST: if (close) {
                 // we cant draw the join of the previous point, since we dont know the last
                 lastPoint = p;
                 firstTangent = lastTangent = tangent;
-                closing = CLOSED_CURVE_MIDDLE_POINT;
-                break;
+            } else {
+                // we cap of the first point since we just left it
+                canvas->DrawLineCap(lastPoint, tangent);
+                lastPoint = p;
+                lastTangent = tangent;
             }
-            case CLOSED_CURVE_MIDDLE_POINT: {
-                // now we can draw the previous join
-                canvas.DrawLineJoin(lastPoint, lastTangent, tangent);
+            stage = MIDDLE;
+            break;
+
+            case MIDDLE:
+                // since we're in the middle, we now have to draw joins instead of caps
+                canvas->DrawLineJoin(lastPoint, lastTangent, tangent);
                 lastPoint = p;
                 lastTangent = tangent;
                 break;
-            }
-            default:;
         }
     }
 
@@ -1301,14 +1360,14 @@ namespace Quasi::Graphics {
         const Math::Rotor2D halfTurn = turn.HalvedCCW();
         const auto [direction, radius] = (startPoint - center).NormAndLen();
         const Math::Rotor2D middle = Math::Rotor2D::FromComplex({ direction.x, direction.y }) + halfTurn;
-        canvas.DrawCircularArcCCW(center, middle, halfTurn, radius, canvas.drawAttr.strokeWeight, canvas.drawAttr.strokeColor);
+        canvas->DrawCircularArcCCW(center, middle, halfTurn, radius, canvas->drawAttr.strokeWeight, canvas->drawAttr.strokeColor);
     }
 
     void Canvas::Path::AddCircularArc(const Math::fv2& center, const Math::Rotor2D& turn, ArcDirection dir) {
         if (NoPointsYet()) return;
 
         const Math::fv2 lastDirection = (lastPoint - center), endPoint = lastDirection.RotateBy(turn) + center;
-        const bool swap = (dir & 1) ^ ((dir & 2) && turn.Sin() < 0);
+        const bool swap = dir == CCW ? false : dir == CW ? true : dir == MAJOR ? turn.Sin() > 0 : turn.Sin() < 0;
         DrawCircularArcCCW(swap ? endPoint : lastPoint, center, swap ? turn.Inverse() : turn);
 
         EndLineSegment(endPoint, lastDirection.Norm().Perpend(!swap));
@@ -1331,7 +1390,7 @@ namespace Quasi::Graphics {
         endNorm   = endNorm.Perpend();
 
         const bool rightwardCurving = v0.Cross(v1) < 0;
-        float w = f32s::Signed(rightwardCurving, canvas.drawAttr.strokeWeight);
+        float w = f32s::Signed(rightwardCurving, canvas->drawAttr.strokeWeight);
         if (startNorm.Dot(endNorm) > -0.99f) {
             // we need arbitrary precision on this path; curves are smooth
             // and thickness limits the size of which bezier curves can be rendered
@@ -1435,7 +1494,7 @@ namespace Quasi::Graphics {
 
             const usize group = (8 << subdivCount) + 1;
 
-            Batch batch = canvas.NewBatch();
+            Batch batch = canvas->NewBatch();
             batch.SetStroke();
             batch.PointsQBezClosed(allPoints.Subspan(0, group), allPoints.Skip(group));
         } else {
@@ -1465,15 +1524,15 @@ namespace Quasi::Graphics {
             const Math::fv2 outerNeighbor = neighbor + neighborNorm, outerReflect = reflect + reflectNorm,
                             middleGround = (outerNeighbor + outerReflect) * 0.5f;
             const auto [down, y] = (middleGround - outerNeighbor).NormAndLen();
-            const float r = std::max(canvas.drawAttr.strokeWeight, y), x = f32s::CopySign(std::sqrt(r * r - y * y), w);
+            const float r = std::max(canvas->drawAttr.strokeWeight, y), x = f32s::CopySign(std::sqrt(r * r - y * y), w);
             const Math::fv2 center = outerNeighbor + down.ComplexMul(y, -x);
-            canvas.DrawHalfCircularChord(
+            canvas->DrawHalfCircularChord(
                 center, down.Perpend() * w,
                 x / r, y / r,
-                canvas.drawAttr.strokeColor
+                canvas->drawAttr.strokeColor
             );
 
-            Batch batch = canvas.NewBatch();
+            Batch batch = canvas->NewBatch();
             batch.SetStroke();
 
             batch.Point(outerNeighbor);
@@ -1551,26 +1610,30 @@ namespace Quasi::Graphics {
     }
 
     void Canvas::Path::ClosePath() {
+        if (stage == START || stage == END) return;
+
         // end the path
-        switch (closing) {
-            case OPEN_CURVE: case CLOSED_CURVE:
-                // no path was drawn. only 1 point.
-                return;
-            case OPEN_CURVE_SECOND_POINT: case OPEN_CURVE_MIDDLE_POINT:
-                // this is the last point. cap it off
-                canvas.DrawLineCap(lastPoint, -lastTangent);
-                break;
-            case CLOSED_CURVE_SECOND_POINT: case CLOSED_CURVE_MIDDLE_POINT: {
-                // this is the last point. close it off with the first
-                const Math::fv2 tangent = lastPoint.Tangent(firstPoint);
-                canvas.DrawLineJoin(lastPoint, lastTangent, tangent); // last join
-                canvas.DrawSimpleLine(lastPoint, firstPoint, tangent);
-                canvas.DrawLineJoin(firstPoint, tangent, firstTangent); // first join
-                break;
-            }
-            default:;
+        if (close) {
+            // this is the last point. close it off with the first
+            const Math::fv2 tangent = lastPoint.Tangent(firstPoint);
+            canvas->DrawLineJoin(lastPoint, lastTangent, tangent); // last join
+            canvas->DrawSimpleLine(lastPoint, firstPoint, tangent);
+            canvas->DrawLineJoin(firstPoint, tangent, firstTangent); // first join
+        } else {
+            // this is the last point. cap it off
+            canvas->DrawLineCap(lastPoint, -lastTangent);
         }
-        closing = COMPLETED;
+        stage = END;
+    }
+
+    void Canvas::Path::DontClosePath() {
+        if (!close) return;
+        if (stage == START || stage == END) return;
+
+        canvas->DrawLineCap(lastPoint, -lastTangent);
+        canvas->DrawLineCap(firstPoint, firstTangent);
+        close = false;
+        stage = END;
     }
 
     Canvas::Path::~Path() { ClosePath(); }
@@ -1600,6 +1663,10 @@ namespace Quasi::Graphics {
     void Canvas::StrokeJoin(UIRender::RenderStyle join) {
         drawAttr.drawStyle &= ~UIRender::JOIN_MASK;
         drawAttr.drawStyle |= join;
+    }
+
+    float Canvas::GetFeather() const {
+        return 1.0f / std::min(transform.scale.x, transform.scale.y);
     }
 
     void Canvas::Fill(const Math::fColor& fillColor) {
@@ -1637,6 +1704,12 @@ namespace Quasi::Graphics {
 
     Canvas::DeferRenderScope Canvas::RenderTo(UIMesh& mesh) {
         return { *this, mesh };
+    }
+
+    Canvas::TransformScope::TransformScope(Canvas& canvas) : canvas(canvas), oldTransform(canvas.transform) {}
+    Canvas::TransformScope::~TransformScope() { canvas.transform = oldTransform; }
+    Canvas::TransformScope Canvas::PushTransform() {
+        return { *this };
     }
 
     Canvas::PushStylesScope::PushStylesScope(Canvas& canvas) : canvas(canvas), originalAttr(canvas.drawAttr) {}
@@ -1695,6 +1768,24 @@ namespace Quasi::Graphics {
         return { *this, offset, blurRadius, shadowColor };
     }
 
+    Canvas::ClippingScope::~ClippingScope() {
+        canvas.ForceDrawCurrentBatch();
+        Render::DisableScissor();
+    }
+
+    Canvas::ClippingScope Canvas::BeginClip(const Math::fRect2D& clippingRect) {
+        ForceDrawCurrentBatch();
+        Render::EnableScissor();
+        Math::iRect2D rect = (Math::iRect2D)clippingRect;
+        if (flipText) { // flip rect
+            const int ymin = rect.min.y, h = -viewport.Height();
+            rect.min.y = h - rect.max.y;
+            rect.max.y = h - ymin;
+        }
+        Render::SetScissorRect(rect);
+        return ClippingScope(*this);
+    }
+
     Math::fv2 Canvas::TransformToWorldSpace(const Math::fv2& point) const {
         return transform * point;
     }
@@ -1713,50 +1804,9 @@ namespace Quasi::Graphics {
         flipText ^= true;
     }
 
-    void Canvas::Update(float dt) {
-        (void)dt;
-
-        IO::IO& io = GraphicsDevice::GetDeviceInstance().GetIO();
-        Math::fv2 mousePos = io.GetMousePos();
-        mousePos.y = (float)GraphicsDevice::GetDeviceInstance().GetWindowSize().y - mousePos.y;
-
-        const int mouseEventPress = (io.MouseAnyOnPress()   ? MouseEventType::CLICK : 0) |
-                                    (io.MouseAnyOnRelease() ? MouseEventType::RELEASE : 0);
-
-        // this flags prevent other interactables from getting triggered when their
-        // hitboxes overlap.
-        bool alreadyTriggered = false, entered = false;
-        for (Ref i : interactables) {
-            int event = MouseEventType::NONE;
-
-            const bool enters = i->hitbox.Contains(mousePos), capturesEnter = i->capturedEvents & MouseEventType::ENTER;
-            entered |= enters && capturesEnter;
-            // leave: either the mouse leaves the hitbox OR the object becomes disabled
-            if (i->hovered && (!enters || !capturesEnter)) {
-                event = MouseEventType::LEAVE;
-            } else
-            // enter: the mouse must enter the hitbox AND not enter any previous objects that lay above it.
-            if (enters && !alreadyTriggered) {
-                if (!i->hovered) event = MouseEventType::ENTER;
-                event |= mouseEventPress;
-            }
-
-            if (event == MouseEventType::NONE) continue;
-            // we still want to send 'leave' and 'release' events even if it's disabled
-            if (!(event & (i->capturedEvents | 0b1010))) continue;
-
-            // send events, also record cursor shape updates
-            alreadyTriggered |= !i->CaptureEvent((MouseEventType::E)event, io);
-        }
-        GraphicsDevice::GetDeviceInstance().GetIO().SetCursorShape(entered ? IO::CursorShape::HAND : IO::CursorShape::DEFAULT);
-    }
-
-    void Canvas::AddInteractable(Ref<Interactable> inter) {
-        interactables.Push(inter);
-    }
-
-    void Canvas::RemoveInteractable(Ref<Interactable> inter) {
-        interactables.Keep([=] (Ref<Interactable> element) { return !element.RefEquals(inter); });
+    void Canvas::SetCanvasSize(const Math::iv2& size) {
+        screenTexture = Texture2D::New(nullptr, size);
+        screenBuffer = FrameBuffer::With(screenTexture);
     }
 
     void Canvas::BeginFrame() {

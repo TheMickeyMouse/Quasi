@@ -27,8 +27,11 @@ namespace Quasi::Graphics {
         TID::E type = TID::BYTE;
     };
 
-    struct STBIImageHandler { void operator()(byte* dat) const; };
-    using STBIImage = Box<byte, STBIImageHandler>;
+    struct STBIImage {
+        byte* data;
+        STBIImage(byte* data) : data(data) {}
+        ~STBIImage();
+    };
 
     class TextureBase : public GLObject<TextureBase> {
     public:
@@ -70,9 +73,9 @@ namespace Quasi::Graphics {
         void Bind() const { BindObject(Target, rendererID); }
         void Unbind() const { UnbindObject(Target); }
 
-        static TextureObject LoadPNGBytes(Bytes pngbytes, const TextureLoadParams& loadMode = {})
+        static TextureObject LoadPNGBytes(Bytes pngbytes, const TextureLoadParams& loadMode = {}, bool flipY = true)
             requires (Target == _2D);
-        static TextureObject LoadPNG(CStr fname, const TextureLoadParams& loadMode = {})
+        static TextureObject LoadPNG(CStr fname, const TextureLoadParams& loadMode = {}, bool flipY = true)
             requires (Target == _2D);
 
         static TextureObject LoadCubemapPNG(IList<CStr> faces /* in order: rludfb */, const TextureLoadParams& loadMode = {})
@@ -102,10 +105,10 @@ namespace Quasi::Graphics {
 
         const Math::Vector<int, DIM>& Size() const { return size; }
         Math::Vector<f32, DIM> Px2UV(const Math::Vector<int, DIM>& px) const {
-            return px.template As<f32>().DivComps(size.template As<f32>());
+            return px.template As<f32>() / size.template As<f32>();
         }
         Math::Vector<int, DIM> UV2Px(const Math::Vector<f32, DIM>& uv) const {
-            return (uv.MulComps(size.template As<f32>())).template As<int>();
+            return (uv * size.template As<f32>()).template As<int>();
         }
         Math::Rect<f32, DIM> Px2UV(const Math::Rect<int, DIM>& pxRect) const {
             return pxRect.template As<f32>() / size.template As<f32>();

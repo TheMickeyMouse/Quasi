@@ -30,8 +30,8 @@ namespace Quasi {
     Str CStr::AsStrWithNull()                const { return Str::Slice(data, size + 1); }
     Span<const char> CStr::AsSpan()          const { return Spans::Slice(data, size); }
     Span<const char> CStr::AsSpanWithNull()  const { return Spans::Slice(data, size + 1); }
-    Span<const byte> CStr::AsBytes()         const { return Spans::Slice(Memory::AsBytePtr(data), size); }
-    Span<const byte> CStr::AsBytesWithNull() const { return Spans::Slice(Memory::AsBytePtr(data), size + 1); }
+    Span<const byte> CStr::AsBytes()         const { return Spans::Slice((const byte*)data, size); }
+    Span<const byte> CStr::AsBytesWithNull() const { return Spans::Slice((const byte*)data, size + 1); }
     CStr::operator Str() const { return AsStr(); }
 
     Str CStr::First(usize num) const { return Str::Slice(data, num); }
@@ -44,7 +44,7 @@ namespace Quasi {
     Tuple<const char&, CStr> CStr::SplitFirst() const { return { this->First(), Tail() }; }
     Tuple<Str, const char&> CStr::SplitLast() const { return { Init(), Last() }; }
     Tuple<Str, CStr> CStr::SplitAt(usize at) const { return { First(at), Skip(at) }; }
-    Tuple<Str, const char&, CStr> CStr::PartitionAt(usize at) const { return { First(at), At(at), Skip(at + 1) }; }
+    Tuple<Str, const char&, CStr> CStr::PartitionAt(usize at) const { return { First(at), Get(at), Skip(at + 1) }; }
 
     CStr& CStr::Advance(usize num) {
         data += num;

@@ -24,19 +24,22 @@ namespace Quasi::Text {
     template <class T>
     StringWriter& StringWriter::operator<<(const T& obj) { FormatObjectTo(*this, obj); return *this; }
 
+    template <class... Ts>
+    usize StringWriter::Write(Str fmt, const Ts& ...args) { return FormatTo(*this, fmt, args...); }
+
     // should only be used internally
     template <class T>
     usize FormatWriterPtr(StringWriter out, const void* anyOfT, Str opt) {
-        return Text::FormatObjectTo(out, *Memory::UpcastPtr<T>(anyOfT), opt);
+        return Text::FormatObjectTo(out, *(const T*)anyOfT, opt);
     }
 
     // should only be used internally
     usize FormatToDynamic(StringWriter output, Str fmt,
-        const void* const argParams[], const FuncPtr<usize, StringWriter, const void*, Str> writerParams[], usize n);
+        const void* const argParams[], const FnPtr<usize, StringWriter, const void*, Str> writerParams[], usize n);
 
     template <class... Ts>
     usize FormatDynamicTypesTo(StringWriter output, Str fmt, const void* argParams[]) {
-        static constexpr FuncPtr<usize, StringWriter, const void*, Str> writerParams[] = {
+        static constexpr FnPtr<usize, StringWriter, const void*, Str> writerParams[] = {
             &Text::FormatWriterPtr<Ts>..., nullptr
         };
         return Text::FormatToDynamic(output, fmt, argParams, writerParams, sizeof...(Ts));
@@ -44,13 +47,18 @@ namespace Quasi::Text {
 
     template <class... Ts>
     usize FormatTo(StringWriter output, Str fmt, const Ts&... args) {
-        const void* argParams[] = { (const void*)&args..., nullptr };
-        return Text::FormatDynamicTypesTo<Ts...>(output, fmt, argParams);
+        if constexpr (sizeof...(args) == 0) {
+            output.Write(fmt);
+            return fmt.Length();
+        } else {
+            const void* argParams[] = { (const void*)&args..., nullptr };
+            return Text::FormatDynamicTypesTo<Ts...>(output, fmt, argParams);
+        }
     }
 
     template <class T> struct WithFormatOptions {
-        T subject;
-        typename Formatter<T>::FormatOptions options;
+        const T& subject;
+        Formatter<T>::FormatOptions options;
     };
 
     template <class T>
@@ -68,7 +76,7 @@ namespace Quasi::Text {
     // (?'char'.)?(?'align'[<^>])(?'len'[0-9]+)
     struct TextFormatOptions {
         usize targetLength = 0;
-        enum Alignment { LEFT, CENTER, RIGHT } alignment = LEFT;
+        enum Alignment : u8 { LEFT, CENTER, RIGHT } alignment = LEFT;
         char pad = ' ';
         bool escape = false;
 
@@ -81,7 +89,7 @@ namespace Quasi::Text {
 
         static FormatOptions ConfigureOptions(Str opt) { return TextFormatOptions::Configure(opt); }
         static usize FormatTo(StringWriter sw, Str input, const FormatOptions& options);
-        static usize FormatNoEscape(StringWriter sw, Str input, const FormatOptions& options);
+        static usize FormatNoEscape(StringWriter sw, Str input, usize strlen, const FormatOptions& options);
     };
 
     template <>
@@ -102,8 +110,19 @@ namespace Quasi::Text {
 
     template <class T>
     struct Formatter<WithFormatOptions<T>> {
-        static usize FormatTo(StringWriter sw, const WithFormatOptions<T>& fres, Str) {
+        using FormatOptions = Empty;
+        static usize FormatTo(StringWriter sw, const WithFormatOptions<T>& fres, Empty) {
             return Text::FormatObjectTo(sw, fres.subject, fres.options);
+        }
+    };
+
+    // aligning uses utf8-length instead
+    struct Utf8Str : Str {};
+
+    template <>
+    struct Formatter<Utf8Str> : Formatter<Str> {
+        static usize FormatTo(StringWriter sw, Utf8Str str, const TextFormatOptions& options) {
+            return FormatNoEscape(sw, str, str.Utf8Length(), options);
         }
     };
 }
@@ -150,7 +169,7 @@ namespace Quasi::Text {
             usize len = 2;
             sw.Write('[');
             for (usize i = 0; i < span.Length(); ++i) {
-                if (!i) len += sw.Write(", ");
+                if (i) len += sw.Write(", ");
                 len += FormatObjectTo(sw, span[i], options);
             }
             sw.Write(']');
@@ -165,15 +184,10 @@ namespace Quasi::Text {
         static usize FormatTo(StringWriter sw, const Tuple<Ts...>& tuple, Str fspec) {
             sw.Write('(');
             usize len = 2;
-            [&]<usize... Is>(IntSeq<Is...>) {
-                ((Is ? (len += sw.Write(", ")) : 0,
-                  len += FormatObjectTo(sw, tuple.template Get<Is>(),
-                        Formatter<Ts>::ConfigureOptions(fspec.TakeFirst(
-                            fspec.Find(',').UnwrapOr(fspec.Length())
-                        ))
-                    )
-                ), ...);
-            } (IntRangeSeq<sizeof...(Ts)> {});
+            tuple.Apply([&] (const auto& first, const auto&... args) {
+                len += sw.Write(first);
+                ([&] (const auto& x) { len += sw.Write(", ") + sw.Write(x); } (args), ...);
+            });
             sw.Write(')');
             return len;
         }

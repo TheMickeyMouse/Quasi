@@ -11,13 +11,15 @@ namespace Quasi {
     template <class I>             concept IteratorAny    = Extends<I, IIterator<CollectionItem<I>, I>>;
     template <class I, class Item> concept Iterator       = IteratorAny<I> && ConvTo<CollectionItem<I>, Item>;
 
+    template <class T, usize N> struct Array;
+
     inline struct IteratorEndMarker {} IteratorEnd;
 
 #pragma region Iter Declarations
     namespace Iter {
-        template <class It>          struct EnumerateIter;
-        template <class It, class F> struct MapIter;
-        template <class Vw>          struct SplitIter;
+        template <class It>          struct Enumerate;
+        template <class It, class F> struct Map;
+        template <class Vw>          struct Split;
     }
 #pragma endregion
 
@@ -97,8 +99,8 @@ namespace Quasi {
             return n;
         }
 
-        Option<Item> Last() {
-            Option<Item> last = nullptr;
+        OptStrong<T> Last() {
+            OptStrong<T> last = nullptr;
             while (CanNext()) {
                 last = Current();
                 Advance();
@@ -106,7 +108,7 @@ namespace Quasi {
             return last;
         }
 
-        Option<Item> Nth(usize n) {
+        OptStrong<T> Nth(usize n) {
             if (AdvanceBy(n) < n || !CanNext()) return nullptr;
             return Current();
         }
@@ -116,33 +118,43 @@ namespace Quasi {
                 fn(i);
         }
 
-        Option<Item> Reduce(Fn<Item, Item, const Item&> auto&& reducer) {
+        template <class R> Option<R> Reduce(Fn<R, R, const Item&> auto&& reducer) {
             if (!CanNext()) return nullptr;
-            Item acc = Current();
-            Advance();
-            for (; CanNext(); Advance()) {
-                acc = reducer(std::move(acc), Current());
-            }
-            return acc;
+            R starting = R(Current()); Advance();
+            return Reduce((decltype(reducer))reducer, (R&&)starting);
         }
-
-        template <class R> R Reduce(Fn<R, R, const Item&> auto&& reducer, R starting) {
+        template <class R> R Reduce(Fn<R, R, const Item&> auto&& reducer, R&& starting) {
             for (; CanNext(); Advance()) {
-                starting = reducer(std::move(starting), Current());
+                starting = reducer((R&&)starting, Current());
             }
             return starting;
         }
-        Option<Item> Sum() { return Reduce(Operators::Add {}); }
-        Item         Sum(Item begin) { return Reduce(Operators::Add {}, begin); }
-        Option<Item> Min() { return Reduce(Qfn$(std::min)); }
-        Option<Item> Max() { return Reduce(Qfn$(std::max)); }
 
-        bool All(Predicate<Item> auto&& pred = Combinate::Identity {}) {
+        OptStrong<T> Min(const Fn<bool, const T&, const T&> auto& cmp = Cmp::LessThan {}, OptStrong<T> min = nullptr) {
+            for (; CanNext(); Advance()) {
+                Item curr = Current();
+                if (!min || cmp(curr, *min)) min = (Item&&)curr;
+            }
+            return min;
+        }
+        OptStrong<T> Max() { return Min(Cmp::GreaterThan {}); }
+        Option<Tuple<Strong<T>, Strong<T>>> MinMax() {
+            if (!CanNext()) return nullptr;
+            Strong<T> min = Current(), max = min;
+            for (; CanNext(); Advance()) {
+                Item curr = Current();
+                if (curr < min) min = (Item&&)curr;
+                if (curr > max) max = (Item&&)curr;
+            }
+            return Tuple<Strong<T>, Strong<T>> { min, max };
+        }
+
+        bool All(Predicate<Item> auto&& pred = Identity {}) {
             for (; CanNext(); Advance())
                 if (!pred(Current())) return false;
             return true;
         }
-        bool Any(Predicate<Item> auto&& pred = Combinate::Identity {}) {
+        bool Any(Predicate<Item> auto&& pred = Identity {}) {
             for (; CanNext(); Advance())
                 if (pred(Current())) return true;
             return false;
@@ -158,20 +170,27 @@ namespace Quasi {
 
         template <Collection<RemQual<T>> C> C Collect() {
             C collection;
-            for (auto&& x : *this) {
-                collection.Push(x);
+            for (; CanNext(); Advance()) {
+                collection.Push(Current());
             }
             return collection;
         }
 
-        Iter::EnumerateIter<Super> Enumerate() const&;
-        Iter::EnumerateIter<Super> Enumerate() &&;
-        template <FnArgs<T> F> Iter::MapIter<Super, F> Map(F&& fn) const&;
-        template <FnArgs<T> F> Iter::MapIter<Super, F> Map(F&& fn) &&;
+        template <usize N> Array<RemQual<T>, N> CollectFirstN() {
+            Array<RemQual<T>, N> firstN;
+            for (usize i = 0; i < N && CanNext(); ++i, Advance()) {
+                firstN[i] = Current();
+            }
+            return firstN;
+        }
+
+        Iter::Enumerate<Super> Enumerate() const&;
+        Iter::Enumerate<Super> Enumerate() &&;
+        template <FnArgs<T> F> Iter::Map<Super, F> Map(F&& fn) const&;
+        template <FnArgs<T> F> Iter::Map<Super, F> Map(F&& fn) &&;
         // TODO:
         // StepBy
         // Chain
-        // Zip
         // ForEach
         // Filter
         // FilterMap
@@ -188,7 +207,7 @@ namespace Quasi {
     };
 
 
-    inline struct WrapMarker {} Wrap;
+    static constexpr enum WrapMarker {} Wrap = {};
     struct WrappingIndex { isize index; usize operator()(usize len) const { return (index % (isize)len + (isize)len) % (isize)len; } };
 
     WrappingIndex operator%(Integer auto i, WrapMarker) { return { (isize)i }; }

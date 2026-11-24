@@ -564,7 +564,7 @@ namespace Quasi::Text {
                 f64 dig2;
                 f64s::SeparateDecimal(f * 100, dig2, f);
 
-                u32 i = (u32)std::floor(f);
+                u32 i = (u32)std::floor(dig2);
                 i = U64ToBCD2(i);
                 Memory::WriteU16Big(i | 0x3030, out);
                 out += 2;
@@ -960,9 +960,9 @@ namespace Quasi::Text {
                     options.alignment = align == '<' ? Align::LEFT : align == '^' ? Align::CENTER : Align::RIGHT;
                     opt.Advance(2);
                 }
-                if (opt.IsEmpty()) return options;
-                c = opt[0];
             }
+            if (opt.IsEmpty()) return options;
+            c = opt[0];
         }
     }
 
@@ -1025,7 +1025,7 @@ namespace Quasi::Text {
             return hasSign + fixedPart + 1 + *expPart;
         }
 
-        if (isFixed) return nullptr;
+        // if (isFixed) return nullptr;
 
         out = negative ? -num : num;
         return hasSign + fixedPart;
@@ -1033,7 +1033,7 @@ namespace Quasi::Text {
 
     template <class N>
     usize NumberConversion::FloatConv<N>::ParseInteger(Str string, Out<N&> out) {
-        string = string.First(string.FindIf([] (char x) { return !Chr::IsDigit(x); }).UnwrapOr(string.Length()));
+        string = string.First(string.FindIndexIf([] (char x) { return !Chr::IsDigit(x); }).UnwrapOr(string.Length()));
         const usize totalLen = string.Length();
         string = string.TrimStart('0');
 
@@ -1059,7 +1059,7 @@ namespace Quasi::Text {
 
     template <class N>
     usize NumberConversion::FloatConv<N>::ParseDecimal(Str string, InOut<N&> out) {
-        string = string.First(string.FindIf([] (char x) { return !Chr::IsDigit(x); }).UnwrapOr(string.Length()));
+        string = string.First(string.FindIndexIf([] (char x) { return !Chr::IsDigit(x); }).UnwrapOr(string.Length()));
         const usize totalLen = string.Length();
         string = string.TrimEnd('0');
 

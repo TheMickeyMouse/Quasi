@@ -4,16 +4,38 @@
 #include "Option.h"
 #include "Text/Formatting.h"
 
+namespace std {
+    template <typename _CharT, typename _Traits> class basic_ifstream;
+    template <typename _CharT, typename _Traits> class basic_ofstream;
+}
+
 namespace Quasi {
     struct CStr;
 }
 
 namespace Quasi::Text {
+    inline void Print(Str s) { std::fwrite(s.Data(), 1, s.Length(), stdout); }
+    inline void Print(char c) { putchar(c); }
+    template <class... Ts>
+    void Print(Str fmt, const Ts&... args) {
+        Text::FormatTo(StringWriter::WriteToConsole(), fmt, args...);
+    }
+    template <class... Ts>
+    void PrintLn(Str fmt, const Ts&... args) {
+        auto console = StringWriter::WriteToConsole();
+        Text::FormatTo(console, fmt, args...);
+        console.Write('\n');
+    }
+    inline void NewLn() {
+        putchar('\n');
+    }
+
     Option<String> ReadFile(CStr fname);
     Option<String> ReadFileBinary(CStr fname);
+    Option<String> ReadFile(std::basic_ifstream<char, std::char_traits<char>>& file);
     bool WriteFile(CStr fname, Str contents);
-    bool WriteFileBinary(CStr fname, Str contents);
     bool WriteFileBinary(CStr fname, Bytes contents);
+    bool WriteFile(std::basic_ofstream<char, std::char_traits<char>>& file, Str contents);
     bool ExistsFile(CStr fname);
 
     Tuple<Str, Str> SplitDirectory(Str fname);
@@ -65,7 +87,7 @@ namespace Quasi::Text {
         BLUE    = 4, H_BLUE    = 64,
         MAGENTA = 5, H_MAGENTA = 65,
         CYAN    = 6, H_CYAN    = 66,
-        GRAY    = 7, H_GRAY    = 67,
+        WHITE   = 7, H_WHITE   = 67,
 
         FG_BLACK    = 30, BG_BLACK    = 40,
         FG_RED      = 31, BG_RED      = 41,
@@ -74,7 +96,7 @@ namespace Quasi::Text {
         FG_BLUE     = 34, BG_BLUE     = 44,
         FG_MAGENTA  = 35, BG_MAGENTA  = 45,
         FG_CYAN     = 36, BG_CYAN     = 46,
-        FG_GRAY     = 37, BG_GRAY     = 47,
+        FG_WHITE    = 37, BG_WHITE    = 47,
         HFG_BLACK   = 90, HBG_BLACK   = 100,
         HFG_RED     = 91, HBG_RED     = 101,
         HFG_GREEN   = 92, HBG_GREEN   = 102,
@@ -82,7 +104,7 @@ namespace Quasi::Text {
         HFG_BLUE    = 94, HBG_BLUE    = 104,
         HFG_MAGENTA = 95, HBG_MAGENTA = 105,
         HFG_CYAN    = 96, HBG_CYAN    = 106,
-        HFG_GRAY    = 97, HBG_GRAY    = 107,
+        HFG_WHITE   = 97, HBG_WHITE   = 107,
 
         HIGHLIGHT = 60,
         BACKGROUND = 40,

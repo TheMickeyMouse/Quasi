@@ -2,38 +2,38 @@
 
 #include "Hash.h"
 #include "Span.h"
-#include "String.h"
 #include "CStr.h"
-#include "Iter/LinesIter.h"
-#include "Iter/SplitIter.h"
+#include "Text/UTF.h"
+#include "Iter/Lines.h"
+#include "Iter/Split.h"
+#include "Text/Num.h"
 #include "Text/StringWriter.h"
 
 namespace Quasi {
     namespace Chr {
         char         FromDigit   (u32 digit) { return (char)('0' + digit); }
-        char         FromHexDigit(u32 digit) { return (char)(digit < 10 ? '0' + digit : 'A' + digit); }
+        char         FromHexDigit(u32 hex) { return (char)(hex < 10 ? '0' + hex : 'A' + hex); }
         Option<char> TryFromDigit   (u32 digit)              { return digit < 10    ? Options::Some(FromDigit(digit))    : nullptr; }
         Option<char> TryFromHexDigit(u32 digit)              { return digit < 16    ? Options::Some(FromHexDigit(digit)) : nullptr; }
         Option<char> TryFromDigitRadix(u32 digit, u32 radix) { return digit < radix ? Options::Some(FromHexDigit(digit)) : nullptr; }
 
-        u32         ToDigit      (char digit) { return (u32)(digit - '0'); }
-        u32         ToHexDigit   (char digit) { return IsNumeric(digit) ? digit - '0' : IsUpper(digit) ? digit - 'A' : digit - 'a'; }
-        Option<u32> TryToDigit   (char digit) { return IsDigit(digit)    ? Options::Some(ToDigit(digit))    : nullptr; }
-        Option<u32> TryToHexDigit(char digit) { return IsHexDigit(digit) ? Options::Some(ToHexDigit(digit)) : nullptr; }
-        Option<u32> TryToDigitRadix(char digit, u32 radix) { return IsDigitRadix(digit, radix) ? Options::Some(ToHexDigit(digit)) : nullptr; }
+        u32         ToDigit      (char c) { return (u32)(c - '0'); }
+        u32         ToHexDigit   (char c) { return IsDigit(c) ? c - '0' : IsUpper(c) ? c - 'A' : c - 'a'; }
+        Option<u32> TryToDigit   (char c) { return IsDigit(c)    ? Options::Some(ToDigit(c))    : nullptr; }
+        Option<u32> TryToHexDigit(char c) { return IsHexDigit(c) ? Options::Some(ToHexDigit(c)) : nullptr; }
+        Option<u32> TryToDigitRadix(char c, u32 radix) { return IsDigitRadix(c, radix) ? Options::Some(ToHexDigit(c)) : nullptr; }
 
-        bool IsDigit   (char digit) { return '0' <= digit && digit <= '9'; }
-        bool IsHexDigit(char digit) { return IsDigit(digit) || ('A' <= digit && digit <= 'F') || ('a' <= digit && digit <= 'f') ; }
-        bool IsDigitRadix(char digit, u32 radix) {
-            if (radix <= 10) return '0' <= digit && digit < '0' + radix;
-            return IsDigit(digit) || ('A' <= digit && digit < 'A' + radix - 10) || ('a' <= digit && digit < 'a' + radix - 10);
+        bool IsDigit   (char c) { return '0' <= c && c <= '9'; }
+        bool IsHexDigit(char c) { return IsDigit(c) || ('A' <= c && c <= 'F') || ('a' <= c && c <= 'f') ; }
+        bool IsDigitRadix(char c, u32 radix) {
+            if (radix <= 10) return '0' <= c && c < '0' + radix;
+            return IsDigit(c) || ('A' <= c && c < 'A' + radix - 10) || ('a' <= c && c < 'a' + radix - 10);
         }
 
         Option<char> EscapeRepr(char c) {
             switch (c) {
                 case '\'': return '\'';
                 case '\"': return '"';
-                case '\?': return '?';
                 case '\\': return '\\';
                 case '\a': return 'a';
                 case '\b': return 'b';
@@ -51,8 +51,9 @@ namespace Quasi {
                 Memory::WriteU16(*escVer << 8 | '\\', out);
                 return 2;
             } else if (!IsPrintable(c)) {
+                const u8 x = (u8)c;
                 static constexpr char hexdig[17] = "0123456789ABCDEF";
-                Memory::WriteU32(hexdig[c & 0xF] << 24 | hexdig[c >> 4] << 16 | "x\\"_u32 , out);
+                Memory::WriteU32(hexdig[x & 0xF] << 24 | hexdig[x >> 4] << 16 | "x\\"_u32 , out);
                 return 4;
             } else {
                 out[0] = c;
@@ -77,8 +78,66 @@ namespace Quasi {
             }
         }
 
-        bool IsAscii(char c) { return ' ' <= c && c <= '~'; }
-        bool IsNonAscii(char c) { return !IsAscii(c); }
+        bool TryWriteEscape(const char* s, u32 n, Out<u32&> numRead, char* out, Out<u32&> numWritten) {
+            using namespace Text::NumberConversion;
+            if (n < 1) return false;
+            if (*s != '\\') {
+                *out = *s;
+                numWritten = numRead = 1;
+                return true;
+            }
+            if (n < 2) return false;
+            switch (s[1]) {
+                case '\'': { numWritten = 1; numRead = 2; *out = '\''; return true; }
+                case '"':  { numWritten = 1; numRead = 2; *out = '\"'; return true; }
+                case '?':  { numWritten = 1; numRead = 2; *out = '\?'; return true; }
+                case '\\': { numWritten = 1; numRead = 2; *out = '\\'; return true; }
+                case 'a':  { numWritten = 1; numRead = 2; *out = '\a'; return true; }
+                case 'b':  { numWritten = 1; numRead = 2; *out = '\b'; return true; }
+                case 'f':  { numWritten = 1; numRead = 2; *out = '\f'; return true; }
+                case 'n':  { numWritten = 1; numRead = 2; *out = '\n'; return true; }
+                case 'r':  { numWritten = 1; numRead = 2; *out = '\r'; return true; }
+                case 't':  { numWritten = 1; numRead = 2; *out = '\t'; return true; }
+                case 'v':  { numWritten = 1; numRead = 2; *out = '\v'; return true; }
+                case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': { // octal
+                    if (n < 4) return false;
+                    numWritten = 1;
+                    numRead = 4; // \nnn
+                    if (!IsDigitRadix(s[2], 8) || !IsDigitRadix(s[3], 8)) return false;
+                    u32 x = Memory::ReadU32(s) & 0x0F0F0F; // \abc is read as 0c0b0a
+                    x *= 1 + (8 << 8) + (64 << 16);
+                    *out = (char)(x >> 16);
+                    return true;
+                }
+                case 'x': { // hex
+                    if (n < 4) return false;
+                    numWritten = 1;
+                    numRead = 4;
+                    const auto h1 = TryToHexDigit(s[2]), h2 = TryToHexDigit(s[3]);
+                    if (!h1 || !h2) return false;
+                    *out = (char)(*h1 * 16 + *h2);
+                    return true;
+                }
+                case 'u': { // short unicode
+                    if (n < 6) return false;
+                    numRead = 6;
+                    u32 x = Memory::ReadU32(&s[2]);
+                    if (!AreAllHexDigits4(x)) return false;
+                    x = ParseHexDigits4(x);
+                    return Text::TryUtf32CharTo8(x, (Text::Utf8*)out, numWritten);
+                }
+                case 'U': { // long unicode
+                    if (n < 10) return false;
+                    numRead = 10;
+                    u32 x = Memory::ReadU32(&s[2]), y = Memory::ReadU32(&s[6]);
+                    if (!AreAllHexDigits4(x) || !AreAllHexDigits4(y)) return false;
+                    x = ParseHexDigits4(x);
+                    y = ParseHexDigits4(y);
+                    return Text::TryUtf32CharTo8(x << 16 | y, (Text::Utf8*)out, numWritten);
+                }
+                default: return false;
+            }
+        }
 
         char ToLower(char c) { return IsUpper(c) ? (char)(c |  32) : c; }
         char ToUpper(char c) { return IsLower(c) ? (char)(c & ~32) : c; }
@@ -112,71 +171,61 @@ namespace Quasi {
 #define strcls StringHolder<Char, Super>
 
     strdef Hashing::Hash strcls::GetHashCode() const {
-        return Hashing::HashBytes(AsBytes());
+        return Hashing::HashBytes(this->AsBytes());
     }
 
-    strdef BufferIterator<const char&> strcls::Iter()    const        { return { this->Data(), this->DataEnd() }; }
-    strdef BufferIterator<char&>       strcls::IterMut() requires mut { return { this->Data(), this->DataEnd() }; }
-
-    strdef Iter::SplitIter<Str> strcls::Split(Str sep) const { return Iter::SplitIter<Str>::New(AsStr(), sep); }
-    strdef Iter::LinesIter strcls::Lines() const { return Iter::LinesIter::New(AsStr()); }
+    strdef Iter::Split<Str> strcls::Split(Str sep) const { return Iter::Split<Str>::New(AsStr(), sep); }
+    strdef Iter::Lines strcls::Lines() const { return Iter::Lines::New(AsStr()); }
     strdef usize strcls::CountLines() const { return CountChars('\n') + 1; }
-    strdef usize strcls::CountChars(char c) const {
-        usize zeroCount = 0;
+    strdef usize strcls::CountChars(Char c) const {
+        usize count = 0;
         for (usize i = 0; i < this->Length(); ++i) {
-            zeroCount += this->Data()[i] == c;
+            count += this->Data()[i] == c;
         }
-        return zeroCount;
+        return count;
     }
 
-    strdef Str              strcls::AsStr()      const        { return Str   ::Slice(this->Data(), this->Length()); }
-    strdef StrMut           strcls::AsStrMut()   requires mut { return StrMut::Slice(this->Data(), this->Length()); }
-    strdef Span<const char> strcls::AsSpan()     const        { return Span<const char>::Slice(this->Data(), this->Length()); }
-    strdef Span<char>       strcls::AsSpanMut()  requires mut { return Span<char>      ::Slice(this->Data(), this->Length()); }
-    strdef Span<const byte> strcls::AsBytes()    const        { return Span<const byte>::Slice((const byte*)this->Data(), this->Length()); }
-    strdef Span<byte>       strcls::AsBytesMut() requires mut { return Span<byte>      ::Slice((byte*)this->Data(),       this->Length()); }
-    strdef strcls::operator Str()    const        { return AsStr(); }
-    strdef strcls::operator StrMut() requires mut { return AsStrMut(); }
+    strdef usize strcls::Utf8Length() const {
+        // from https://stackoverflow.com/questions/4063146/getting-the-actual-length-of-a-utf-8-encoded-stdstring
+        usize utf8len = 0;
+        const char* s = this->Data();
+        for (usize i = 0; i < this->Length(); ++i) utf8len += (s[i] & 0xC0) != 0x80;
+        return utf8len;
+    }
 
-    strdef OptRef<char> strcls::TryFirstMut() requires mut { return this->Length() ? OptRefs::SomeRef(At(0))                  : nullptr; }
-    strdef OptRef<char> strcls::TryLastMut()  requires mut { return this->Length() ? OptRefs::SomeRef(At(this->Length() - 1)) : nullptr; }
-    strdef OptRef<const char> strcls::TryFirst() const     { return this->Length() ? OptRefs::SomeRef(At(0))                  : nullptr; }
-    strdef OptRef<const char> strcls::TryLast()  const     { return this->Length() ? OptRefs::SomeRef(At(this->Length() - 1)) : nullptr; }
+    strdef Str strcls::AsStr() const { return Str::Slice(this->Data(), this->Length() * sizeof(Char)); }
+    strdef StrMut strcls::AsStrMut() const requires IsMut<Char> { return StrMut::Slice((char*)this->Data(), this->Length() * sizeof(Char)); }
+    strdef strcls::operator Str() const { return AsStr(); }
+    strdef strcls::operator StrMut() const requires IsMut<Char> { return AsStrMut(); }
 
-    strdef Span<const char> strcls::Subspan   (usize start) const              { return Subspan(start, this->Length() - start); }
-    strdef Str              strcls::Substr    (usize start) const              { return Substr (start, this->Length() - start); }
-    strdef Span<const char> strcls::Subspan   (usize start, usize count) const { return Span<const char>::Slice(this->Data() + start, count); }
-    strdef Str              strcls::Substr    (usize start, usize count) const { return Str             ::Slice(this->Data() + start, count); }
-    strdef Span<char>       strcls::SubspanMut(usize start) requires mut { return SubspanMut(start, this->Length() - start); }
-    strdef StrMut           strcls::SubstrMut (usize start) requires mut { return SubstrMut (start, this->Length() - start); }
-    strdef Span<char>       strcls::SubspanMut(usize start, usize count) requires mut { return Span<char>::Slice(this->Data() + start, count); }
-    strdef StrMut           strcls::SubstrMut (usize start, usize count) requires mut { return StrMut    ::Slice(this->Data() + start, count); }
+    strdef auto strcls::Substr(usize start) const              -> StrChar { return Substr(start, this->Length() - start); }
+    strdef auto strcls::Substr(usize start, usize count) const -> StrChar { return StrChar::Slice((Char*)this->Data() + start, count * sizeof(Char)); }
 
-    strdef StrMut strcls::FirstMut(usize num) requires mut { return SubstrMut(0, num); }
-    strdef StrMut strcls::SkipMut(usize len)  requires mut { return SubstrMut(len); }
-    strdef StrMut strcls::TailMut()           requires mut { return SubstrMut(1); }
-    strdef StrMut strcls::LastMut(usize num)  requires mut { return SubstrMut(this->Length() - num, num); }
-    strdef StrMut strcls::TruncMut(usize len) requires mut { return SubstrMut(0, this->Length() - len); }
-    strdef StrMut strcls::InitMut()           requires mut { return SubstrMut(this->Length() - 1); }
-    strdef Tuple<char&,  StrMut>        strcls::SplitFirstMut()          requires mut { return { FirstMut(),   TailMut() }; }
-    strdef Tuple<StrMut, char&>         strcls::SplitLastMut()           requires mut { return { InitMut(),    LastMut() }; }
-    strdef Tuple<StrMut, StrMut>        strcls::CutAtMut(usize at)       requires mut { return { FirstMut(at), SkipMut(at) }; }
-    strdef Tuple<StrMut, StrMut>        strcls::SplitAtMut(usize at)     requires mut { return { FirstMut(at), SkipMut(at + 1) }; }
-    strdef Tuple<StrMut, char&, StrMut> strcls::PartitionAtMut(usize at) requires mut { return { FirstMut(at), At(at), SkipMut(at + 1) }; }
-    strdef Str strcls::First(usize num) const { return Substr(0, num); }
-    strdef Str strcls::Skip(usize len)  const { return Substr(len); }
-    strdef Str strcls::Tail()           const { return Substr(1); }
-    strdef Str strcls::Last(usize num)  const { return Substr(this->Length() - num, num); }
-    strdef Str strcls::Trunc(usize len) const { return Substr(0, this->Length() - len); }
-    strdef Str strcls::Init()           const { return Substr(this->Length() - 1); }
-    strdef Tuple<const char&, Str>      strcls::SplitFirst()          const { return { First(),   Tail() }; }
-    strdef Tuple<Str, const char&>      strcls::SplitLast()           const { return { Init(),    Last() }; }
-    strdef Tuple<Str, Str>              strcls::CutAt(usize at)       const { return { First(at), Skip(at) }; }
-    strdef Tuple<Str, Str>              strcls::SplitAt(usize at)     const { return { First(at), Skip(at + 1) }; }
-    strdef Tuple<Str, const char&, Str> strcls::PartitionAt(usize at) const { return { First(at), At(at), Skip(at + 1) }; }
+    strdef Char& strcls::First() const { return (Char&)this->Get(0); }
+    strdef Char& strcls::Last()  const { return (Char&)this->Get(this->Length() - 1); }
 
-    strdef Tuple<Str, Str> strcls::SplitOnce(char c)  const { const OptionUsize i = Find(c); return i ? SplitAt(*i) : Tuple { AsStr(), Str {} }; }
-    strdef Tuple<Str, Str> strcls::SplitOnce(Str sep) const { const OptionUsize i = Find(sep); if (i) return { First(*i), Skip(*i + sep.Length()) }; else return { *this, {} }; }
+    strdef auto strcls::First(usize num) const -> StrChar { return Substr(0, num); }
+    strdef auto strcls::Skip(usize len)  const -> StrChar { return Substr(len); }
+    strdef auto strcls::Tail()           const -> StrChar { return Substr(1); }
+    strdef auto strcls::Last(usize num)  const -> StrChar { return Substr(this->Length() - num, num); }
+    strdef auto strcls::Trunc(usize len) const -> StrChar { return Substr(0, this->Length() - len); }
+    strdef auto strcls::Init()           const -> StrChar { return Substr(0, this->Length() - 1); }
+    strdef auto strcls::SplitFirst()         const -> Tuple<Char&, StrChar>          { return { First(),  Tail() }; }
+    strdef auto strcls::SplitLast()          const -> Tuple<StrChar, Char&>          { return { Init(),   Last() }; }
+    strdef auto strcls::CutAt(usize i)       const -> Tuple<StrChar, StrChar>        { return { First(i), Skip(i) }; }
+    strdef auto strcls::SplitAt(usize i)     const -> Tuple<StrChar, StrChar>        { return { First(i), Skip(i + 1) }; }
+    strdef auto strcls::PartitionAt(usize i) const -> Tuple<StrChar, Char&, StrChar> { return { First(i), (Char&)this->Get(i), Skip(i + 1) }; }
+
+    strdef auto strcls::SplitOnce(Char c) const -> Tuple<StrChar, StrChar> {
+        const OptionUsize i = this->FindIndex(c);
+        return i ? SplitAt(*i) : Tuple { (StrChar)super(), StrChar {} };
+    }
+    strdef auto strcls::SplitOnce(Str sep) const -> Tuple<StrChar, StrChar> {
+        const OptionUsize i = Search(sep);
+        if (i)
+            return { First(*i), Skip(*i + sep.Length()) };
+        else return { (StrChar)super(), {} };
+    }
 
     strdef bool strcls::RefEquals     (Str other) const { return this->Data() == other.Data() && this->Length() == other.Length(); }
     strdef bool strcls::ContainsBuffer(Str buf)   const { return buf.Data() >= this->Data() && this->DataEnd() >= buf.DataEnd(); }
@@ -192,34 +241,22 @@ namespace Quasi {
             if (Memory::ReadU64Native(this->Data() + i) != Memory::ReadU64Native(other.Data() + i)) return false;
 
         for (; i < this->Length(); ++i)
-            if (At(i) != other.At(i)) return false;
+            if (this->Get(i) != other.Get(i)) return false;
         return true;
     }
 
     strdef bool strcls::EqualsIgnoreCase(Str other) const {
         if (this->Length() != other.Length()) return false;
         for (usize i = 0; i < this->Length(); ++i)
-            if (Chr::ToUpper(At(i)) != Chr::ToUpper(other.At(i))) return false;
+            if (Chr::ToUpper(this->Get(i)) != Chr::ToUpper(other.Get(i))) return false;
         return true;
     }
 
     strdef bool strcls::operator==(Str other) const { return Equals(other); }
     strdef bool strcls::operator==(const String& other) const { return Equals(other); }
-    strdef bool strcls::operator==(const char* other) const { return Equals(other); }
+    strdef bool strcls::operator==(const Char* other) const { return Equals(other); }
 
     strdef Comparison strcls::Cmp(Str other) const {
-        usize i = 0;
-        for (; i < this->Length(); i += 8) {
-            const auto cmp = Cmp::Between(Memory::ReadU64Native(this->Data() + i), Memory::ReadU64Native(other.Data() + i));
-            if (cmp != Cmp::EQUAL) return cmp;
-        }
-        for (usize j = 0; j < (this->Length() & 7); ++j) {
-            const auto cmp = Cmp::Between(At(i - 8 + j), other.At(i - 8 + j));
-            if (cmp != Cmp::EQUAL) return cmp;
-        }
-        return Cmp::Between(this->Length(), other.Length());
-    }
-    strdef Comparison strcls::CmpSized(Str other) const {
         if (this->Length() != other.Length()) return Cmp::Between(this->Length(), other.Length());
         usize i = 0;
         for (; i < this->Length(); i += 8) {
@@ -227,106 +264,95 @@ namespace Quasi {
             if (cmp != Cmp::EQUAL) return cmp;
         }
         for (usize j = 0; j < (this->Length() & 7); ++j) {
-            const auto cmp = Cmp::Between(At(i - 8 + j), other.At(i - 8 + j));
+            const auto cmp = Cmp::Between(this->Get(i - 8 + j), other.Get(i - 8 + j));
             if (cmp != Cmp::EQUAL) return cmp;
         }
         return Cmp::EQUAL;
     }
     strdef Comparison strcls::operator<=>(Str other) const { return Cmp(other); }
 
-    strdef void  strcls::Reverse() requires mut { AsSpanMut().Reverse(); }
+    strdef void  strcls::Reverse() requires IsMut<Char> { this->AsSpanMut().Reverse(); }
 
-    strdef OptionUsize strcls::Find   (char c)  const { for (usize i = 0; i < this->Length(); ++i) if (At(i) == c) return i; return nullptr; }
-    strdef OptionUsize strcls::RevFind(char c)  const { for (usize i = this->Length(); i --> 0; )  if (At(i) == c) return i; return nullptr; }
-    strdef bool    strcls::Contains   (char c)  const { return Find   (c).HasValue(); }
-    strdef bool    strcls::RevContains(char c)  const { return RevFind(c).HasValue(); }
-    strdef OptionUsize strcls::Find   (Str str) const {
+    strdef OptionUsize strcls::Search   (Str str) const {
         for (usize i = 0; i + str.Length() < this->Length(); ++i)
             if (Substr(i, str.Length()) == str) return i;
         return nullptr;
     }
-    strdef OptionUsize strcls::RevFind(Str str) const {
+    strdef OptionUsize strcls::RevSearch(Str str) const {
         for (usize i = this->Length() + 1; --i >= str.Length(); )
             if (Substr(i - str.Length(), str.Length()) == str) return i;
         return nullptr;
     }
-    strdef bool  strcls::Contains   (Str str) const { return Find   (str) != -1; }
-    strdef bool  strcls::RevContains(Str str) const { return RevFind(str) != -1; }
-    strdef Tuple<OptionUsize, OptionUsize> strcls::FindOneOf(Span<const char> anyc) const {
-        const OptionUsize i = FindIf(Chr::Set { anyc });
-        return { i, i ? anyc.Find(At(*i)) : nullptr };
-    }
-    strdef Tuple<OptionUsize, OptionUsize> strcls::RevFindOneOf(Span<const char> anyc) const {
-        const OptionUsize i = RevFindIf(Chr::Set { anyc });
-        return { i, i ? anyc.Find(At(*i)) : nullptr };
-    }
-    strdef OptionUsize strcls::ContainsOneOf   (Span<const char> anyc) const { const auto [i, m] = FindOneOf(anyc);    return i.And(m); }
-    strdef OptionUsize strcls::RevContainsOneOf(Span<const char> anyc) const { const auto [i, m] = RevFindOneOf(anyc); return i.And(m); }
-    strdef Tuple<OptionUsize, OptionUsize> strcls::FindOneOf(Span<const Str> anystr) const {
+    strdef bool strcls::Contains(Str str) const { return (bool)Search(str); }
+    strdef bool strcls::Contains(char c) const { return (bool)this->FindIndex(c); }
+
+    strdef Tuple<OptionUsize, OptRef<const Char>> strcls::FindOneOf(Str anyc) const {
         for (usize i = 0; i < this->Length(); ++i) {
-            for (usize j = 0; j < anystr.Length(); ++j)
-                if (Skip(i).StartsWith(anystr[j])) return { i, j };
+            for (const char& c : anyc) {
+                if (this->Get(i) == c) return { i, c };
+            }
         }
         return { nullptr, nullptr };
     }
-    strdef Tuple<OptionUsize, OptionUsize> strcls::RevFindOneOf(Span<const Str> anystr) const {
+    strdef Tuple<OptionUsize, OptRef<const Char>> strcls::RevFindOneOf(Str anyc) const {
         for (usize i = this->Length(); i --> 0; ) {
-            for (usize j = 0; j < anystr.Length(); ++j)
-                if (Skip(i).StartsWith(anystr[j])) return { i, j };
+            for (const char& c : anyc) {
+                if (this->Get(i) == c) return { i, c };
+            }
         }
         return { nullptr, nullptr };
     }
-    strdef OptionUsize strcls::ContainsOneOf   (Span<const Str> anystr) const { const auto [i, m] = FindOneOf(anystr);    return i.And(m); }
-    strdef OptionUsize strcls::RevContainsOneOf(Span<const Str> anystr) const { const auto [i, m] = RevFindOneOf(anystr); return i.And(m); }
+    strdef Tuple<OptionUsize, OptRef<const Str>> strcls::FindOneOf(Span<const Str> anystr) const {
+        for (usize i = 0; i < this->Length(); ++i) {
+            for (const Str& s : anystr)
+                if (Skip(i).StartsWith(s)) return { i, s };
+        }
+        return { nullptr, nullptr };
+    }
+    strdef Tuple<OptionUsize, OptRef<const Str>> strcls::RevFindOneOf(Span<const Str> anystr) const {
+        for (usize i = 0; i < this->Length(); ++i) {
+            for (const Str& s : anystr)
+                if (Skip(i).StartsWith(s)) return { i, s };
+        }
+        return { nullptr, nullptr };
+    }
 
-    strdef bool  strcls::StartsWith(char prefix) const { return this->Length() >= 1 && First() == prefix; }
-    strdef bool  strcls::EndsWith  (char suffix) const { return this->Length() >= 1 && Last()  == suffix; }
-    strdef bool  strcls::StartsWith(Str prefix)  const { return this->Length() >= prefix.Length() && First(prefix.Length()) == prefix; }
-    strdef bool  strcls::EndsWith  (Str suffix)  const { return this->Length() >= suffix.Length() && Last (suffix.Length()) == suffix; }
-    strdef OptionUsize strcls::StartsWithOneOf(Span<const char> anyprefix) const { return this->Length() >= 1 ? anyprefix.Find(this->First()) : -1; }
-    strdef OptionUsize strcls::EndsWithOneOf  (Span<const char> anysuffix) const { return this->Length() >= 1 ? anysuffix.Find(this->Last())  : -1; }
-    strdef OptionUsize strcls::StartsWithOneOf(Span<const Str> anyprefix)  const { for (usize i = 0; i < anyprefix.Length(); ++i) if (StartsWith(anyprefix[i])) return i; return nullptr; }
-    strdef OptionUsize strcls::EndsWithOneOf  (Span<const Str> anysuffix)  const { for (usize i = 0; i < anysuffix.Length(); ++i) if (StartsWith(anysuffix[i])) return i; return nullptr; }
+    strdef bool strcls::StartsWith(Char prefix) const { return this->Length() >= 1 && this->Get(0) == prefix; }
+    strdef bool strcls::EndsWith  (Char suffix) const { return this->Length() >= 1 && this->Get(this->Length() - 1) == suffix; }
+    strdef bool strcls::StartsWith(Str prefix)  const { return this->Length() >= prefix.Length() && First(prefix.Length()) == prefix; }
+    strdef bool strcls::EndsWith  (Str suffix)  const { return this->Length() >= suffix.Length() && Last (suffix.Length()) == suffix; }
 
+    strdef auto strcls::Trim     (Char c) const -> StrChar { return TrimIf     (Cmp::Equals { c }); }
+    strdef auto strcls::TrimStart(Char c) const -> StrChar { return TrimStartIf(Cmp::Equals { c }); }
+    strdef auto strcls::TrimEnd  (Char c) const -> StrChar { return TrimEndIf  (Cmp::Equals { c }); }
 
-    strdef Str strcls::Trim     () const { return TrimIf     (Chr::IsWhitespace); }
-    strdef Str strcls::TrimStart() const { return TrimStartIf(Chr::IsWhitespace); }
-    strdef Str strcls::TrimEnd  () const { return TrimEndIf  (Chr::IsWhitespace); }
-    strdef Str strcls::Trim     (char c) const { return TrimIf     (Cmp::Equals { c }); }
-    strdef Str strcls::TrimStart(char c) const { return TrimStartIf(Cmp::Equals { c }); }
-    strdef Str strcls::TrimEnd  (char c) const { return TrimEndIf  (Cmp::Equals { c }); }
-    strdef Str strcls::TrimOneOf     (Span<const char> anyc) const { return TrimIf     (Chr::Set { anyc }); }
-    strdef Str strcls::TrimStartOneOf(Span<const char> anyc) const { return TrimStartIf(Chr::Set { anyc }); }
-    strdef Str strcls::TrimEndOneOf  (Span<const char> anyc) const { return TrimEndIf  (Chr::Set { anyc }); }
-    strdef StrMut strcls::TrimMut     () requires mut { return TrimIfMut     (Chr::IsWhitespace); }
-    strdef StrMut strcls::TrimStartMut() requires mut { return TrimStartIfMut(Chr::IsWhitespace); }
-    strdef StrMut strcls::TrimEndMut  () requires mut { return TrimEndIfMut  (Chr::IsWhitespace); }
-    strdef StrMut strcls::TrimMut     (char c) requires mut { return TrimIfMut     (Cmp::Equals { c }); }
-    strdef StrMut strcls::TrimStartMut(char c) requires mut { return TrimStartIfMut(Cmp::Equals { c }); }
-    strdef StrMut strcls::TrimEndMut  (char c) requires mut { return TrimEndIfMut  (Cmp::Equals { c }); }
-    strdef StrMut strcls::TrimOneOfMut     (Span<const char> anyc) requires mut { return TrimIfMut     (Chr::Set { anyc }); }
-    strdef StrMut strcls::TrimStartOneOfMut(Span<const char> anyc) requires mut { return TrimStartIfMut(Chr::Set { anyc }); }
-    strdef StrMut strcls::TrimEndOneOfMut  (Span<const char> anyc) requires mut { return TrimEndIfMut  (Chr::Set { anyc }); }
-
-    strdef Str strcls::RemovePrefix(char prefix) const { return Skip (StartsWith(prefix)); }
-    strdef Str strcls::RemoveSuffix(char suffix) const { return Trunc(EndsWith(suffix));   }
-    strdef Str strcls::RemovePrefix(Str prefix)  const { return Skip (StartsWith(prefix) ? prefix.Length() : 0); }
-    strdef Str strcls::RemoveSuffix(Str suffix)  const { return Trunc(EndsWith(suffix)   ? suffix.Length() : 0); }
-    strdef Str strcls::RemovePrefixOneOf(Span<const char> prefix) const { return Skip ((bool)StartsWithOneOf(prefix)); }
-    strdef Str strcls::RemoveSuffixOneOf(Span<const char> suffix) const { return Trunc((bool)EndsWithOneOf  (suffix)); }
-    strdef Str strcls::RemovePrefixOneOf(Span<const Str> prefix)  const { return Skip (StartsWithOneOf(prefix) ? prefix.Length() : 0); }
-    strdef Str strcls::RemoveSuffixOneOf(Span<const Str> suffix)  const { return Trunc(EndsWithOneOf  (suffix) ? suffix.Length() : 0); }
-    strdef StrMut strcls::RemovePrefixMut(char prefix) requires mut { return SkipMut (StartsWith(prefix)); }
-    strdef StrMut strcls::RemoveSuffixMut(char suffix) requires mut { return TruncMut(EndsWith(suffix));   }
-    strdef StrMut strcls::RemovePrefixMut(Str prefix)  requires mut { return SkipMut (StartsWith(prefix) ? prefix.Length() : 0); }
-    strdef StrMut strcls::RemoveSuffixMut(Str suffix)  requires mut { return TruncMut(EndsWith(suffix)   ? suffix.Length() : 0); }
-    strdef StrMut strcls::RemovePrefixOneOfMut(Span<const char> prefix) requires mut { return SkipMut ((bool)StartsWithOneOf(prefix)); }
-    strdef StrMut strcls::RemoveSuffixOneOfMut(Span<const char> suffix) requires mut { return TruncMut((bool)EndsWithOneOf  (suffix)); }
-    strdef StrMut strcls::RemovePrefixOneOfMut(Span<const Str> prefix)  requires mut { return SkipMut (StartsWithOneOf(prefix) ? prefix.Length() : 0); }
-    strdef StrMut strcls::RemoveSuffixOneOfMut(Span<const Str> suffix)  requires mut { return TruncMut(EndsWithOneOf  (suffix) ? suffix.Length() : 0); }
-
-    strdef Iter::SplitIter<Str> strcls::Split(Str sep) {
-        return Iter::SplitIter<Str>::New(AsStr(), sep);
+    strdef auto strcls::RemovePrefix(Char prefix) const -> StrChar { return Skip (StartsWith(prefix)); }
+    strdef auto strcls::RemoveSuffix(Char suffix) const -> StrChar { return Trunc(EndsWith(suffix));   }
+    strdef auto strcls::RemovePrefix(Str prefix)  const -> StrChar { return Skip (StartsWith(prefix) ? prefix.Length() : 0); }
+    strdef auto strcls::RemoveSuffix(Str suffix)  const -> StrChar { return Trunc(EndsWith(suffix)   ? suffix.Length() : 0); }
+    strdef auto strcls::RemovePrefixOneOf(Str prefix) const -> Tuple<StrChar, OptRef<const Char>> {
+        for (const char& c : prefix) {
+            if (StartsWith(c)) return { RemovePrefix(c), c };
+        }
+        return { (StrChar)super(), nullptr };
+    }
+    strdef auto strcls::RemoveSuffixOneOf(Str suffix) const -> Tuple<StrChar, OptRef<const Char>> {
+        for (const char& c : suffix) {
+            if (EndsWith(c)) return { RemoveSuffix(c), c };
+        }
+        return { (StrChar)super(), nullptr };
+    }
+    strdef auto strcls::RemovePrefixOneOf(Span<const Str> prefix) const -> Tuple<StrChar, OptRef<const Str>> {
+        for (const Str& s : prefix) {
+            if (StartsWith(s)) return { RemovePrefix(s), s };
+        }
+        return { (StrChar)super(), nullptr };
+    }
+    strdef auto strcls::RemoveSuffixOneOf(Span<const Str> suffix) const -> Tuple<StrChar, OptRef<const Str>> {
+        for (const Str& s : suffix) {
+            if (EndsWith(s)) return { RemoveSuffix(s), s };
+        }
+        return { (StrChar)super(), nullptr };
     }
 
     strdef String strcls::ToString() const {
@@ -336,7 +362,7 @@ namespace Quasi {
     strdef String strcls::Reversed() const {
         String rev = String::WithCap(this->Length());
         for (usize i = this->Length(); i --> 0; )
-            rev.Append(At(i));
+            rev.Append(this->Get(i));
         return rev;
     }
 
@@ -351,11 +377,11 @@ namespace Quasi {
         return lower;
     }
 
-    strdef void strcls::MakeUpper() requires mut {
+    strdef void strcls::MakeUpper() requires IsMut<Char> {
         for (char& c : super()) c = Chr::ToUpper(c);
     }
 
-    strdef void strcls::MakeLower() requires mut {
+    strdef void strcls::MakeLower() requires IsMut<Char> {
         for (char& c : super()) c = Chr::ToLower(c);
     }
 
@@ -367,27 +393,16 @@ namespace Quasi {
         return rep;
     }
 
-    strdef String strcls::Replace(char from, Str to) const {
-        return ReplaceIf([=] (Str str) { return str[0] == from ? 1 : 0; }, to);
+    strdef String strcls::Replace(Char from, Str to) const {
+        return ReplaceIf([=] (Str str, OptionUsize& len) { if (str[0] == from) len = 1; return to; });
     }
 
     strdef String strcls::Replace(Str from, Str to) const {
         if (from.IsEmpty()) return ToString();
-        return ReplaceIf([&] (Str str) { return str.StartsWith(from) ? from.Length() : 0; }, to);
-    }
-
-    strdef String strcls::ReplaceAnyOf(Span<const char> from, Str to) const {
-        if (from.IsEmpty()) return ToString();
-        const Chr::Set set = { from };
-        return ReplaceIf([&] (Str str) { return set(str[0]) ? 1 : 0; }, to);
-    }
-
-    strdef String strcls::ReplaceAnyOf(Span<const Str> from, Str to) const {
-        if (from.IsEmpty()) return ToString();
-        return ReplaceIf([&] (Str str) {
-            const OptionUsize i = str.StartsWithOneOf(from);
-            return i ? from[*i].Length() : 0;
-        }, to);
+        return ReplaceIf([&] (Str str, OptionUsize& len) {
+            if (str.StartsWith(from)) len = from.Length();
+            return to;
+        });
     }
 
     Str& Str::Advance(usize num) {
@@ -447,26 +462,22 @@ namespace Quasi {
         output.Write('"');
         for (const char c : *this) {
             char buf[4];
-            len += output.Write(Str::Slice(buf, Chr::WriteEscape(c, buf)));
+            len += output.Write(Slice(buf, Chr::WriteEscape(c, buf)));
         }
         output.Write('"');
         return len;
     }
 
     Option<String> Str::Unescape() const {
-        // early check, so that we never have to check again
-        if (Last() == '\\') return nullptr;
-
-        String ss = String::WithCap(this->Length());
-        for (usize i = 0; i < this->Length(); ++i) {
-            if (At(i) == '\\') {
-                ss += Chr::UnescapeRepr(At(i + 1)).UnwrapOr(At(i + 1));
-                ++i;
-            } else {
-                ss += At(i);
-            }
+        String unescaped;
+        for (usize i = 0; i < Length();) {
+            char buf[4];
+            u32 numRead, numWritten;
+            if (!Chr::TryWriteEscape(Data() + i, Length() - i, numRead, buf, numWritten)) return nullptr;
+            i += numRead;
+            unescaped.AppendStr(Slice(buf, numWritten));
         }
-        return ss;
+        return unescaped;
     }
 
     StrMut Str::AsMut() { return StrMut::Slice(Memory::AsMutPtr(data), size); }
@@ -482,62 +493,32 @@ namespace Quasi {
         return *this;
     }
 
-    StrMut StrMut::TakeFirstMut(usize num) {
-        const StrMut first = FirstMut(num);
+    StrMut StrMut::TakeFirst(usize num) {
+        const StrMut first = First(num);
         Advance(num);
         return first;
     }
 
-    StrMut StrMut::TakeLastMut(usize num) {
-        const StrMut last = LastMut(num);
+    StrMut StrMut::TakeLast(usize num) {
+        const StrMut last = Last(num);
         Shorten(num);
         return last;
     }
 
-    char& StrMut::TakeFirstMut() {
-        char& first = FirstMut();
+    char& StrMut::TakeFirst() {
+        char& first = First();
         Advance(1);
         return first;
     }
 
-    char& StrMut::TakeLastMut() {
-        char& last = LastMut();
+    char& StrMut::TakeLast() {
+        char& last = Last();
         Shorten(1);
         return last;
     }
 
-    StrMut StrMut::TakeAfterMut(usize i) {
-        const StrMut after = SkipMut(i);
-        size = i;
-        return after;
-    }
-
-    Str StrMut::TakeFirst(usize num) {
-        const Str first = First(num);
-        Advance(num);
-        return first;
-    }
-
-    Str StrMut::TakeLast(usize num) {
-        const Str last = Last(num);
-        Shorten(num);
-        return last;
-    }
-
-    const char& StrMut::TakeFirst() {
-        const char& first = First();
-        Advance(1);
-        return first;
-    }
-
-    const char& StrMut::TakeLast() {
-        const char& last = Last();
-        Shorten(1);
-        return last;
-    }
-
-    Str StrMut::TakeAfter(usize i) {
-        const Str after = Skip(i);
+    StrMut StrMut::TakeAfter(usize i) {
+        const StrMut after = Skip(i);
         size = i;
         return after;
     }
