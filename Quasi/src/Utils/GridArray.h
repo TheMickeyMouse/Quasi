@@ -47,7 +47,10 @@ namespace Quasi {
             return CopyFromData(elms.Data(), width, elms.Length() / width);
         }
         static GridArray MoveFold(Span<T> movElms, u32 width) {
-            return CopyFromData(movElms.Data(), width, movElms.Length() / width);
+            return MoveFromData(movElms.Data(), width, movElms.Length() / width);
+        }
+        static GridArray Own(T* data, u32 width, u32 height) {
+            return { data, width, height };
         }
 
         static GridArray WithSize(u32 width, u32 height) { return { AllocateBuffer(width, height), width, height }; }

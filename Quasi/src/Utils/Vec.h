@@ -100,7 +100,20 @@ namespace Quasi {
         static Vec FromBox(ArrayBox<T>& box) { return { box.Release(), box.Length(), box.Length() }; }
 
         /// @brief Creates a Vec<T> with pre-allocated memory, capable of storing @p cap elements but zero size.
-        static Vec WithCap (usize cap)  { return { cap  ? AllocateBuffer(cap)  : nullptr, 0, cap }; }
+        static Vec WithCap (usize cap) { return { cap ? AllocateBuffer(cap) : nullptr, 0, cap }; }
+        /// @brief Creates a Vec<T> with exactly @p size, where each element is produced by calling @p factory.
+        template <Fn<T> F = Combinate::Constructor<T>>
+        static Vec FilledWith(usize size, F&& factory = {}) {
+            Vec v;
+            v.ResizeWith(size, std::forward<F>(factory));
+            return v;
+        }
+        /// @brief Creates a Vec<T> with exactly @p size copies of the value @p val in each element.
+        static Vec FilledOf(usize size, const T& val) {
+            Vec v;
+            v.Resize(size, val);
+            return v;
+        }
         /// @brief Composes a Vec<T> out of its fundamental components: the data pointer, a size and capacity.
         static Vec Compose(T* data, usize size, usize cap) { return { data, size, cap }; }
         /// @brief Yields out its members variables: data, size and capacity, while clearing itself in the process.
@@ -286,6 +299,7 @@ namespace Quasi {
         void Pop(usize index) {
             data[index].~T();
             Vec::ShiftValues(&data[index], &data[index + 1], size - index - 1);
+            --size;
         }
         /// @brief Pops the element at @p index of a vector and returns it.
         /// @param index the index of the element that should be popped
@@ -293,7 +307,6 @@ namespace Quasi {
         /// Use @p TryTake(...) instead unless you are @b certain that the vector is @b not empty
         T Take(usize index) {
             T out = std::move(data[index]);
-            data.~T();
             Pop(index);
             return out;
         }

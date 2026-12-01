@@ -145,7 +145,7 @@ namespace Quasi {
 
     namespace Combinate {
         struct Identity {
-            template <class T> T&& operator()(T&& in) { return std::forward<T>(in); }
+            template <class T> T&& operator()(T&& in) const { return std::forward<T>(in); }
         };
 
         template <class F>
