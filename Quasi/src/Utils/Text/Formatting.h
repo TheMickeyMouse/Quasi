@@ -30,16 +30,16 @@ namespace Quasi::Text {
     // should only be used internally
     template <class T>
     usize FormatWriterPtr(StringWriter out, const void* anyOfT, Str opt) {
-        return Text::FormatObjectTo(out, *Memory::UpcastPtr<T>(anyOfT), opt);
+        return Text::FormatObjectTo(out, *(const T*)anyOfT, opt);
     }
 
     // should only be used internally
     usize FormatToDynamic(StringWriter output, Str fmt,
-        const void* const argParams[], const FuncPtr<usize, StringWriter, const void*, Str> writerParams[], usize n);
+        const void* const argParams[], const FnPtr<usize, StringWriter, const void*, Str> writerParams[], usize n);
 
     template <class... Ts>
     usize FormatDynamicTypesTo(StringWriter output, Str fmt, const void* argParams[]) {
-        static constexpr FuncPtr<usize, StringWriter, const void*, Str> writerParams[] = {
+        static constexpr FnPtr<usize, StringWriter, const void*, Str> writerParams[] = {
             &Text::FormatWriterPtr<Ts>..., nullptr
         };
         return Text::FormatToDynamic(output, fmt, argParams, writerParams, sizeof...(Ts));
@@ -169,7 +169,7 @@ namespace Quasi::Text {
             usize len = 2;
             sw.Write('[');
             for (usize i = 0; i < span.Length(); ++i) {
-                if (!i) len += sw.Write(", ");
+                if (i) len += sw.Write(", ");
                 len += FormatObjectTo(sw, span[i], options);
             }
             sw.Write(']');

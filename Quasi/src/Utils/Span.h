@@ -7,7 +7,7 @@ namespace Quasi {
     namespace Algorithm {};
     template <class T> struct BufferIterator;
     namespace Iter {
-        template <class T> struct ChunksIter;
+        template <class T> struct Chunks;
     }
     template <class T, usize N> struct Array;
 
@@ -28,6 +28,8 @@ namespace Quasi {
         template <usize N>
         Span(T (&arr)[N]) : data(arr), size(N) {}
         template <Continuous<RemConst<T>> Coll>
+        Span(const Coll& collection) requires IsConst<T> : data(collection.Data()), size(collection.Length()) {}
+        template <Continuous<T> Coll>
         Span(const Coll& collection) : data(collection.Data()), size(collection.Length()) {}
         template <Continuous<T> Coll>
         Span(Coll& collection) requires IsMut<T> : data(collection.Data()), size(collection.Length()) {}
@@ -71,8 +73,8 @@ namespace Quasi {
 
         // WindowIter                               Windows(usize len)
         // FixedWindowIter                          WindowsFixed(usize len)
-        Iter::ChunksIter<T> Chunks(usize chunkSize);
-        Iter::ChunksIter<const T> Chunks(usize chunkSize) const;
+        Iter::Chunks<T> Chunks(usize chunkSize);
+        Iter::Chunks<const T> Chunks(usize chunkSize) const;
         // ChunkIter                                Chunks(usize chunk)
         // RevChunkIter                             RevChunks(usize chunk)
         // ChunkExactIter                           ChunksExact(usize chunk)
@@ -88,7 +90,7 @@ namespace Quasi {
         Tuple<Span, Span> SplitAt(usize i) const { return { Slice(data, i), Slice(data + i + 1, size - i - 1) }; }
         Tuple<Span, const T&, Span> PartitionAt(usize i) const { return { Slice(data, i), data[i], Slice(data + i + 1, size - i - 1) }; }
         Tuple<Span, Span> SplitOnce(const T& sep) const {
-            const OptionUsize i = Find(sep);
+            const OptionUsize i = this->FindIndex(sep);
             return i ? SplitAt(*i) : Tuple { *this, Empty() };
         }
         Tuple<SpanCn, SpanCn> SplitOnceOn(Predicate<T> auto&& pred) const {
@@ -96,11 +98,11 @@ namespace Quasi {
             return i ? SplitAt(*i) : Tuple { *this, Empty() };
         }
 
-        Iter::SplitIter<Span> Split(const T& sep) const {
-            return Iter::SplitIter<Span>::New(*this, Only(sep));
+        Iter::Split<Span> Split(const T& sep) const {
+            return Iter::Split<Span>::New(*this, Only(sep));
         }
-        Iter::SplitIter<Span> Split(Span<const T> sep) const {
-            return Iter::SplitIter<Span>::New(*this, sep);
+        Iter::Split<Span> Split(Span<const T> sep) const {
+            return Iter::Split<Span>::New(*this, sep);
         }
 
         // SplitIfIter           SplitIf(Fn<bool, T&> pred)
@@ -206,6 +208,6 @@ namespace Quasi {
         return Spans::Slice((AddConstIf<ArrayElement<T>, T>*)Data(), Length() * ArrayLength<T>());
     }
 
-    template <class T, class A> Span<const T> Box<T, A>::AsSpan() const { return data ? Span<const T>::Only(*data) : nullptr; }
-    template <class T, class A> Span<T>       Box<T, A>::AsSpanMut()    { return data ? Span<T>::Only(*data)       : nullptr; }
+    template <class T> Span<const T> Box<T>::AsSpan() const { return data ? Span<const T>::Only(*data) : nullptr; }
+    template <class T> Span<T>       Box<T>::AsSpanMut()    { return data ? Span<T>::Only(*data)       : nullptr; }
 }

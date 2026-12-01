@@ -12,6 +12,8 @@
 #include "imgui_impl_opengl3.h"
 #endif
 
+#include <thread>
+
 #include "GLs/Texture.h"
 #include "GLs/GLDebug.h"
 
@@ -19,7 +21,7 @@ namespace Quasi::Graphics {
     class RenderData;
 
     GraphicsDevice::GraphicsDevice(GLFWwindow* window, Math::iv2 winSize) :
-        windowSize(winSize), mainWindow{ window } {
+        windowSize(winSize), mainWindow(window) {
         Instance = *this;
     }
 
@@ -58,8 +60,6 @@ namespace Quasi::Graphics {
         dest.mainWindow = from.mainWindow;
         from.mainWindow = nullptr;
 
-        dest.renderOptions = from.renderOptions;
-
         dest.fontDevice = std::move(from.fontDevice);
         dest.ioDevice = std::move(from.ioDevice);
         dest.randDevice = from.randDevice;
@@ -70,30 +70,27 @@ namespace Quasi::Graphics {
     void GraphicsDevice::Begin() {
         if (IsClosed()) return;
 
-        frameBeginTime = Debug::Timer::Now();
-        GLDebugContainer::GpuProcessDuration = Debug::Timer::Instant();
+        // reduces cpu usage by sleeping frame time
+        if (frameDurationTime < std::chrono::microseconds(16000)) {
+            const auto sleepTime = std::chrono::microseconds(16000) - frameDurationTime;
+            // Debug::QInfo$("sleeping for {}", sleepTime.count());
+            std::this_thread::sleep_for(sleepTime);
+        }
 
-        Render::Clear();
+        frameBeginTime = Debug::Timer::Now();
+
+        if (sizeUpdated) GL::Viewport(0, 0, windowSize.x, windowSize.y);
+        sizeUpdated = false;
 
 #ifndef Q_NO_IMGUI
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 #endif
-
-        RenderInMode(renderOptions.renderMode);
-
-        ioDevice.Update();
-
-        renderOptions.drawCalls = 0;
     }
 
     void GraphicsDevice::End() {
         if (IsClosed()) return;
-
-        const auto end = Debug::Timer::Now();
-        frameDurationTime = end - frameBeginTime;
-        frameBeginTime = end;
 
 #ifndef Q_NO_IMGUI
         ImGui::Render();
@@ -104,10 +101,22 @@ namespace Quasi::Graphics {
 #ifndef Q_NO_IMGUI
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 #endif
+        if (shouldSwapBuffers) glfwSwapBuffers(mainWindow);
+        shouldSwapBuffers = true;
 
-        glfwSwapBuffers(mainWindow);
+        const auto end = Debug::Timer::Now();
+        frameDurationTime = end - frameBeginTime;
+        frameBeginTime = end;
     }
-    
+
+    void GraphicsDevice::PollEvents() {
+        ioDevice.Update();
+    }
+
+    void GraphicsDevice::MarkNothingRendered() {
+        shouldSwapBuffers = false;
+    }
+
     void GraphicsDevice::BindRender(RenderData& render) {
         render.device = *this;
         render.deviceIndex = (u32)(renders.Length() - 1);
@@ -138,7 +147,6 @@ namespace Quasi::Graphics {
             s.SetUniformMat4x4("u_view", r.camera);
         }
         Render::Draw(r, s);
-        ++renderOptions.drawCalls;
     }
 
     void GraphicsDevice::RenderInstanced(RenderData& r, int instances, Shader& s, const ShaderArgs& args, bool setDefaultShaderArgs) {
@@ -149,7 +157,6 @@ namespace Quasi::Graphics {
             s.SetUniformMat4x4("u_view", r.camera);
         }
         Render::DrawInstanced(r, s, instances);
-        ++renderOptions.drawCalls;
     }
 
     void GraphicsDevice::ClearColor(const Math::fColor& color) {
@@ -160,22 +167,31 @@ namespace Quasi::Graphics {
         return mainWindow && !glfwWindowShouldClose(mainWindow);
     }
 
-    void GraphicsDevice::EnterFullscreen() {
-        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-        const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-
-        Debug::QInfo$("Window Size: {} by {} px", mode->width, mode->height);
-        // Switch to fullscreen
-        glfwSetWindowMonitor(mainWindow, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+    void GraphicsDevice::MoveWindow(const Math::iv2& newPos) {
+        // if (isMaximized) return;
+        glfwSetWindowPos(mainWindow, newPos.x, newPos.y);
     }
 
-    void GraphicsDevice::SetDrawMode(const RenderMode mode) {
-        renderOptions.renderMode = mode;
+    void GraphicsDevice::ResizeWindow(const Math::iv2& newSize, bool isManual) {
+        // if (isMaximized && isManual) return;
+        sizeUpdated |= windowSize != newSize;
+        windowSize = newSize;
+        if (isManual) glfwSetWindowSize(mainWindow, windowSize.x, windowSize.y);
     }
 
-    void GraphicsDevice::RenderInMode(const RenderMode mode) {
-        Render::SetRenderMode(mode);
-    }
+    // void GraphicsDevice::MaximizeWindow() {
+    //     isMaximized = !isMaximized;
+    //     GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+    //     const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+    //     sizeUpdated = true;
+    //     if (isMaximized) {
+    //         restoredSize = windowSize;
+    //         restoredPos = windowPos;
+    //         glfwSetWindowMonitor(mainWindow, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+    //     } else {
+    //         glfwSetWindowMonitor(mainWindow, nullptr, restoredPos.x, restoredPos.y, restoredSize.x, restoredPos.y, 0);
+    //     }
+    // }
 
     void GraphicsDevice::DebugMenu() {
 #ifndef Q_NO_IMGUI
@@ -193,35 +209,14 @@ namespace Quasi::Graphics {
     void GraphicsDevice::ShowDebugWindow() {
 #ifndef Q_NO_IMGUI
         ImGui::Begin("Debug Menu", &ShowDebugMenu);
-        const u32 totalUs = Debug::Timer::UnitConvert<Debug::Microsecond>(frameDurationTime),
-                  gpuUs = Debug::Timer::UnitConvert<Debug::Microsecond>(GLDebugContainer::GpuProcessDuration),
-                  cpuUs = totalUs - gpuUs;
-        ImGui::Text("CPU   Time: %d.%03dms", cpuUs   / 1000, cpuUs   % 1000);
-        ImGui::Text("GPU   Time: %d.%03dms", gpuUs   / 1000, gpuUs   % 1000);
+        const u32 totalUs = Debug::Timer::UnitConvert<Debug::Microsecond>(frameDurationTime);;
+        ImGui::Text("Total Time: %d.%03dms", totalUs / 1000, totalUs % 1000);
         ImGui::Text("Application Averages %.2fms/frame (%.1f FPS)", 1000.0 * ioDevice.DeltaTime(), ioDevice.Framerate());
         ImGui::Text("       Theoretically %.2fms/frame (%.1f FPS)", (float)totalUs / 1000.0f, 1'000'000.0f / (float)totalUs);
 
         ImGui::BeginTabBar("Debug Items");
 
         if (ImGui::BeginTabItem("Basics")) {
-            ImGui::Text("Draw as: "); ImGui::SameLine();
-            ImGui::RadioButton("Fill",   (int*)&renderOptions.renderMode, (int)RenderMode::FILL);  ImGui::SameLine();
-            ImGui::RadioButton("Lines",  (int*)&renderOptions.renderMode, (int)RenderMode::LINES); ImGui::SameLine();
-            ImGui::RadioButton("Points", (int*)&renderOptions.renderMode, (int)RenderMode::POINTS);
-
-            if (renderOptions.renderMode == RenderMode::POINTS) {
-                const float ps = renderOptions.pointSize;
-                ImGui::DragFloat("Point Size", &renderOptions.pointSize, 0.1f, 0);
-                if (ps != renderOptions.pointSize) Render::SetPointSize(renderOptions.pointSize);
-            }
-
-            {
-                const Math::fColor prevClearColor = renderOptions.clearColor;
-                ImGui::ColorEdit4("Clear Color", renderOptions.clearColor.Data());
-                if (renderOptions.clearColor != prevClearColor)
-                    Render::SetClearColor(renderOptions.clearColor);
-            }
-
             static bool showImGuiDebugMenu = false;
             ImGui::Checkbox("Show ImGui Debug Menu", &showImGuiDebugMenu);
 
@@ -265,7 +260,6 @@ namespace Quasi::Graphics {
                 }
             }
             ImGui::Text("Total: %d Vertices (bytes), %d Triangles", vCount, tCount);
-            ImGui::Text("Draw Calls: %d", renderOptions.drawCalls);
             ImGui::EndTabItem();
         }
 
@@ -283,7 +277,7 @@ namespace Quasi::Graphics {
         }
 
         /* Create a windowed mode window and its OpenGL context */
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
         // glfwWindowHint(GLFW_SAMPLES, 4);
 

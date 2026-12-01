@@ -67,6 +67,10 @@ namespace Quasi::Graphics::Render {
         QGLCall$(GL::Disable((int)cap));
     }
 
+    void SetScissorRect(const Math::iRect2D& rect) {
+        GL::Scissor(rect.min.x, rect.min.y, rect.Width(), rect.Height());
+    }
+
     void UseDepthFunc(const CmpOperation op) {
         QGLCall$(GL::DepthFunc((int)op));
     }
@@ -119,7 +123,7 @@ namespace Quasi::Graphics::Render {
     }
 
     void SetViewport(const Math::iRect2D& viewport) {
-        GL::Viewport(viewport.min.x, viewport.min.y, viewport.Size().x, viewport.Size().y);
+        GL::Viewport(viewport.min.x, viewport.min.y, viewport.Width(), viewport.Height());
     }
 
     void MemoryBarrier(int barrierBits) {

@@ -1,5 +1,4 @@
 #pragma once
-#include "Interactable.h"
 #include "Mesh.h"
 #include "UIVertex.h"
 #include "RenderObject.h"
@@ -31,6 +30,7 @@ namespace Quasi::Graphics {
     class UIMesh : public Mesh<UIVertex> {
     public:
         void SetTextureFill();
+        void SetColor(const Math::fColor& c);
         void FillGradient(const Gradient& g);
         void OverlayGradient(const Gradient& g);
     };
@@ -38,7 +38,6 @@ namespace Quasi::Graphics {
     namespace UIDetails {
         struct SpriteOptions {
             Math::fColor tint = 1;
-            Math::fRect2D mask = { 0, 1 };
         };
     }
 
@@ -60,8 +59,6 @@ namespace Quasi::Graphics {
         DrawAttributes drawAttr;
         // TODO: replace this with a better method to fetch fonts
         Font defaultFont = Font::LoadFile(R"(C:\Windows\Fonts\arial.ttf)", 64);
-
-        Vec<Ref<Interactable>> interactables;
 
         static constexpr u32 MAX_TEXTURE_SAMPLERS = 8;
         GraphicsID textures[MAX_TEXTURE_SAMPLERS] = {};
@@ -98,25 +95,19 @@ namespace Quasi::Graphics {
         void DrawPoint(const Math::fv2& position);
         void DrawLine(const Math::fv2& start, const Math::fv2& end);
 
-        void DrawMesh(const UIMesh& mesh);
+        void DrawMesh(const UIMesh& mesh, const Math::fv2& pos, const Math::fv2& scale, const Option<Math::fColor>& fillColor = nullptr);
 
         using SpriteOptions = UIDetails::SpriteOptions;
 
-        void DrawTexture (const Texture2D& texture, const Math::fv2& pos, const Math::fv2& size, bool center = true, const SpriteOptions& options = {});
-        void DrawTextureW(const Texture2D& texture, const Math::fv2& pos, float w, bool center = true, const SpriteOptions& options = {});
-        void DrawTextureH(const Texture2D& texture, const Math::fv2& pos, float h, bool center = true, const SpriteOptions& options = {});
+        void DrawTexture(const SubTexture& texture, const Math::fv2& pos, const Math::fv2& size, bool center = true, const SpriteOptions& options = {});
+        void DrawTexture(const SubTexture& texture, const Math::fv2& pos, float wOrh, bool useWidth = true, bool center = true, const SpriteOptions& options = {});
         // full method
-        void DrawTextureEx(const Texture2D& texture, const Math::fRect2D& rect, const SpriteOptions& options = {});
+        void DrawTextureEx(const SubTexture& texture, const Math::fRect2D& rect, const SpriteOptions& options = {});
 
-        void DrawSTexture  (const SubTexture& subtex, const Math::fv2& pos, const Math::fv2& size, bool center = true, const Math::fColor& tint = 1);
-        void DrawSTextureW (const SubTexture& subtex, const Math::fv2& pos, float w, bool center = true, const Math::fColor& tint = 1);
-        void DrawSTextureH (const SubTexture& subtex, const Math::fv2& pos, float h, bool center = true, const Math::fColor& tint = 1);
-        void DrawSTextureEx(const SubTexture& subtex, const Math::fRect2D& rect, const Math::fColor& tint = 1);
+        void DrawRoundedTexture(const SubTexture& texture, const Math::fRect2D& rect, float radius, const SpriteOptions& options = {});
 
         // pos = bottom left corner of text, align.rect = box extending to the top-right corner
         void DrawText(Str text, float fontSize, const Math::fv2& pos, const TextAlign& align = {});
-
-        void ShowHitboxes();
 
         // if for some reason we either:
         //      1. run out of index/vertex memory
@@ -136,8 +127,7 @@ namespace Quasi::Graphics {
             void SetPrim(u32 prim);
             void SetPrimAndStyle(u32 primAndStyle);
             void SetPosition(const Math::fv2& point);
-            void SetUV(float u, float v);
-            void SetSTUV(float s, float t, float u, float v = 0);
+            void SetUV(float u, float v, float w = 0);
             void SetTextureCoord(float u, float v);
             void SetTexture(GraphicsID textureID);
             void SetSDF(GraphicsID sdf);
@@ -190,7 +180,8 @@ namespace Quasi::Graphics {
 
         void DrawSimpleRect(Batch& b, const Math::fRect2D& rect);
         void DrawSimpleTexRect(Batch& b, const Math::fRect2D& rect, const Math::fRect2D& uvRect);
-        void DrawSimpleRoundedRect(const Math::fRect2D& outer, float radius, const Math::fColor& color);
+        void DrawSimpleRoundedRect(Batch& b, const Math::fRect2D& rect, float radius);
+        void DrawSimpleRoundedTexRect(Batch& b, float radius, const Math::fRect2D& rect, const Math::fRect2D& uv);
         void DrawSimpleVarRoundRect(const Math::fRect2D& outer, float tr, float br, float tl, float bl, const Math::fColor& color);
         void DrawRectStroke(const Math::fRect2D& rect);
 
@@ -202,15 +193,9 @@ namespace Quasi::Graphics {
             OPEN_CURVE, CLOSED_CURVE
         };
         struct Path {
-            Canvas& canvas;
-            u32 closing = OPEN_CURVE;
-            enum {
-                OPEN_CURVE_SECOND_POINT = 2,
-                OPEN_CURVE_MIDDLE_POINT = 3,
-                CLOSED_CURVE_SECOND_POINT = 4,
-                CLOSED_CURVE_MIDDLE_POINT = 5,
-                COMPLETED = -1,
-            };
+            Ref<Canvas> canvas;
+            bool close;
+            enum { START, FIRST, MIDDLE, END } stage = START;
         private:
             Math::fv2 firstPoint, firstTangent, lastPoint, lastTangent;
 
@@ -220,12 +205,13 @@ namespace Quasi::Graphics {
 
             void DrawCircularArcCCW(const Math::fv2& startPoint, const Math::fv2& center, const Math::Rotor2D& turn);
         public:
-            Path(Canvas& canvas, CurveMode mode) : canvas(canvas), closing(mode) {}
+            Path(Canvas& canvas, CurveMode mode) : canvas(canvas), close(mode) {}
             void AddPoint(const Math::fv2& point);
             // from lastPoint to current point is a full turn
             void AddCircularArc(const Math::fv2& center, const Math::Rotor2D& turn, ArcDirection dir = CCW);
             void AddQuadBez(const Math::fv2& control, const Math::fv2& end);
             void ClosePath();
+            void DontClosePath();
             ~Path();
         };
         Path NewPath(CurveMode mode = CLOSED_CURVE);
@@ -240,6 +226,8 @@ namespace Quasi::Graphics {
         void StrokeCap(UIRender::RenderStyle cap);
         void StrokeJoin(UIRender::RenderStyle join);
 
+        float GetFeather() const;
+
         void Fill(const Math::fColor& fillColor);
         void Stroke(const Math::fColor& strokeColor);
         void NoStroke();
@@ -252,6 +240,14 @@ namespace Quasi::Graphics {
             ~DeferRenderScope();
         };
         DeferRenderScope RenderTo(UIMesh& mesh);
+
+        struct TransformScope {
+            Canvas& canvas;
+            Math::Transform2D oldTransform;
+            TransformScope(Canvas& canvas);
+            ~TransformScope();
+        };
+        TransformScope PushTransform();
 
         struct PushStylesScope {
             Canvas& canvas;
@@ -271,13 +267,16 @@ namespace Quasi::Graphics {
         };
         DropShadowScope BeginShadow(const Math::fv2& offset, float blurRadius, const Math::fColor& shadowColor);
 
+        struct ClippingScope {
+            Canvas& canvas;
+            ~ClippingScope();
+        };
+        ClippingScope BeginClip(const Math::fRect2D& clippingRect);
+
         Math::fv2 TransformToWorldSpace(const Math::fv2& point) const;
         void SetViewport(const Math::fRect2D& vp);
         void FlipYDirection();
-
-        void Update(float dt);
-        void AddInteractable(Ref<Interactable> inter);
-        void RemoveInteractable(Ref<Interactable> inter);
+        void SetCanvasSize(const Math::iv2& size);
 
         void BeginFrame();
         void EndFrame();

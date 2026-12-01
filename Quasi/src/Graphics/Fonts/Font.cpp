@@ -5,10 +5,11 @@
 
 #include "GLs/GLDebug.h"
 #include "Utils/Algorithm.h"
+// #include "Utils/Text/UTF.h"
 
 namespace Quasi::Graphics {
-    void FontDeleter::operator()(FT_FaceRec_* ptr) const {
-        if (ptr) FT_Done_Face(ptr);
+    FaceHandle::~FaceHandle() {
+        if (data) FT_Done_Face(data);
     }
 
     Font Font::New(FT_FaceRec_* fHand, int fontSize) {
@@ -19,6 +20,23 @@ namespace Quasi::Graphics {
         // GLLogger().Assert(!error, "Font Char size set with err code {}", error);
         int error = FT_Set_Pixel_Sizes(fHand, 0, fontSize);
         GLLogger().Assert(!error, "Font Char size set with err code {}", error);
+
+        // {
+        //     u32 idx = 0, i = 0;
+        //     Text::Utf32 charCode = FT_Get_First_Char(fHand, &idx);
+        //
+        //     Debug::QInfo$("font supports chars: ");
+        //     while (idx) {
+        //         Text::Utf8 c[4];
+        //         u32 n;
+        //         Text::TryUtf32CharTo8(charCode, c, 4, n);
+        //         Text::Print(Str::Slice((const char*)c, n));
+        //
+        //         charCode = FT_Get_Next_Char(fHand, charCode, &idx);
+        //         ++i;
+        //     }
+        //     Debug::QInfo$("\n({} chars total)", i);
+        // }
 
         f.RenderBitmap();
 
@@ -31,14 +49,14 @@ namespace Quasi::Graphics {
         constexpr int LOAD_SDF = FT_LOAD_RENDER | FT_LOAD_TARGET_(FT_RENDER_MODE_SDF); // used for sdf rendering
         constexpr int SDF_EXTRUDE = 8;
 
-        const FT_GlyphSlot glyphHandle = faceHandle->glyph;
+        const FT_GlyphSlot glyphHandle = faceHandle.data->glyph;
 
         struct GlyphInfo { iv2 size; char c; };
         GlyphInfo glyphInfo[NUM_GLYPHS];
         for (char charCode = 32; charCode < 127; ++charCode) { // loop through each character
             // new method: SDFs extrude 8 pixels in all directions, so you can load normally and then add 16
             // (no need to load twice!)
-            if (const int error = FT_Load_Char(faceHandle.DataMut(), charCode, FT_LOAD_DEFAULT)) {
+            if (const int error = FT_Load_Char(faceHandle.data, charCode, FT_LOAD_DEFAULT)) {
                 GLLogger().QError$("Loading char with err code {}", error);
                 continue;  /* ignore errors */
             }
@@ -88,14 +106,14 @@ namespace Quasi::Graphics {
         glyphs.Resize(NUM_GLYPHS); // amt of glyphs
 
         metrics = {
-            (int)(faceHandle->size->metrics.ascender - faceHandle->size->metrics.descender),
-            (int)faceHandle->size->metrics.ascender,
-            (int)faceHandle->size->metrics.descender
+            (int)(faceHandle.data->size->metrics.ascender - faceHandle.data->size->metrics.descender),
+            (int)faceHandle.data->size->metrics.ascender,
+            (int)faceHandle.data->size->metrics.descender
         };
 
         const fv2 invTextureSize = 1.0f / (fv2)atlas.size;
         for (char charCode = 32; charCode < 127; ++charCode) { // loop through again, this time drawing textures
-            if (const int error = FT_Load_Char(faceHandle.DataMut(), charCode, LOAD_SDF)) { // loads again
+            if (const int error = FT_Load_Char(faceHandle.data, charCode, LOAD_SDF)) { // loads again
                 GLLogger().QError$("Loading char with err code {}", error);
                 continue;
             }
@@ -112,7 +130,7 @@ namespace Quasi::Graphics {
     }
 
     const Glyph& Font::GetGlyphRect(char c) const {
-        return glyphs[c - 32];
+        return (32 <= c) ? glyphs[c - 32] : glyphs['?' - 32];
     }
 
     float Font::SpaceWidth() const {
@@ -121,6 +139,7 @@ namespace Quasi::Graphics {
 
     float Font::CalcCharWidth(char c) const {
         if (Chr::IsWhitespace(c)) c = ' ';
+        else if (c < 32) c = '?';
         return GetGlyphRect(c).advance.x;
     }
 
