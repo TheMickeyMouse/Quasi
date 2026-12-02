@@ -740,16 +740,16 @@ namespace Quasi::Text {
         static constexpr char NaNString[] = "NaN%",
                               InfString[] = "-Infinity%";
 
-        if (f == f64s::NAN) {
+        if (f64s::IsNaN(f)) {
             return Formatter<Str>::FormatTo(sw,
-                Str::Slice(NaNString, 3 + options.mode == PERCENTAGE),
+                Str::Slice(NaNString, 3 + (options.mode == PERCENTAGE)),
                 { options.width, options.alignment, options.pad, false }
             );
         }
         if (f64s::IsInf(f)) {
             const bool isPositive = f > 0;
             return Formatter<Str>::FormatTo(sw,
-                Str::Slice(InfString + isPositive, 9 - isPositive + options.mode == PERCENTAGE),
+                Str::Slice(InfString + isPositive, 9 - isPositive + (options.mode == PERCENTAGE)),
                 { options.width, options.alignment, options.pad, false }
             );
         }

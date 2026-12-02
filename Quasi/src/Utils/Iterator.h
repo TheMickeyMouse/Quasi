@@ -130,7 +130,8 @@ namespace Quasi {
             return starting;
         }
 
-        OptStrong<T> Min(const Fn<bool, const T&, const T&> auto& cmp = Cmp::LessThan {}, OptStrong<T> min = nullptr) {
+        template <Fn<bool, const T&, const T&> F = Cmp::LessThan<void>>
+        OptStrong<T> Min(const F& cmp = {}, OptStrong<T> min = nullptr) {
             for (; CanNext(); Advance()) {
                 Item curr = Current();
                 if (!min || cmp(curr, *min)) min = (Item&&)curr;

@@ -46,7 +46,7 @@ namespace Quasi {
 
         struct LessEquals    { bool operator()(const auto& left, const auto& right) const { return left <= right; } };
         struct GreaterEquals { bool operator()(const auto& left, const auto& right) const { return left >= right; } };
-        struct GreaterThan   { bool operator()(const auto& left, const auto& right) const { return left <  right; } };
+        struct GreaterThan   { bool operator()(const auto& left, const auto& right) const { return left >  right; } };
 
         template <class T> struct Equals { const T& obj; bool operator()(const auto& x) const { return x == obj; } };
         template <> struct Equals<void> { bool operator()(const auto& lhs, const auto& rhs) const { return lhs == rhs; } };

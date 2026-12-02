@@ -164,7 +164,7 @@ namespace Quasi {
 	/// Strong<T[N]> // -> Array<T, N>
 	/// @endcode
 	template <class T>
-	using Strong = IfElse<IsRef<T>,	Ref<T>, typename details::StrongArray<T>::Result>;
+	using Strong = IfElse<IsRef<T>,	Ref<RemRef<T>>, typename details::StrongArray<T>::Result>;
 
 	/// Converts types into their 'optional strong' version.
 	/// @b Example: @code
@@ -173,7 +173,7 @@ namespace Quasi {
 	/// OptStrong<T[N]> // -> Option<Array<T, N>>
 	/// @endcode
 	template <class T>
-	using OptStrong = IfElse<IsRef<T>, OptRef<T>, T>;
+	using OptStrong = IfElse<IsRef<T>, OptRef<RemRef<T>>, Option<Strong<T>>>;
 
 	// constexpr tools:
 

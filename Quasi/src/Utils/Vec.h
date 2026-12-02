@@ -102,7 +102,7 @@ namespace Quasi {
         /// @brief Creates a Vec<T> with pre-allocated memory, capable of storing @p cap elements but zero size.
         static Vec WithCap (usize cap) { return { cap ? AllocateBuffer(cap) : nullptr, 0, cap }; }
         /// @brief Creates a Vec<T> with exactly @p size, where each element is produced by calling @p factory.
-        template <Fn<T> F = Combinate::Constructor<T>>
+        template <Fn<T> F = Fns::Constructor<T>>
         static Vec FilledWith(usize size, F&& factory = {}) {
             Vec v;
             v.ResizeWith(size, std::forward<F>(factory));

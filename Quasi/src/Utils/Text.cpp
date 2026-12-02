@@ -26,7 +26,7 @@ namespace Quasi::Text {
 
             file.seekg(0, std::ios::beg);
             file.read(contentsRaw, length);
-            return String::Compose(contentsRaw, length, length);
+            return String::Compose(contentsRaw, file.gcount(), length);
         }
         return nullptr;
     }
