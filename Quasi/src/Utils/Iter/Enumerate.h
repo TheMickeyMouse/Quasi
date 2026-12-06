@@ -24,3 +24,9 @@ namespace Quasi::Iter {
         explicit Enumerate(It it) : iter(std::move(it)) {}
     };
 }
+
+namespace Quasi {
+    template <class T, class Super> Iter::Enumerate<Super> IIterator<T, Super>::Enumerate() const {
+        return Iter::Enumerate<Super> { super() };
+    }
+}

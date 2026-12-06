@@ -57,7 +57,7 @@ namespace Quasi {
 
         GridArray Clone() const { return Fold(AsSpan(), width); }
     public:
-        static T* AllocateBuffer(u32 width, u32 height) { return Memory::AllocateArrayUninit<T>(width * height); }
+        static T* AllocateBuffer(u32 width, u32 height) { return (T*)Memory::AllocateRaw(sizeof(T) * width * height); }
 
         void Clear() { Memory::RangeDestruct(data, Total()); width = height = 0; }
         [[nodiscard]] T* Release() { T* const d = data; PretendClear(); return d; }

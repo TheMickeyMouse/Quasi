@@ -436,4 +436,8 @@ namespace Quasi {
         AppendStr(rhs);
         return *this;
     }
+
+    String operator ""_string(const char* str, usize len) {
+        return Str::Slice(str, len);
+    }
 }

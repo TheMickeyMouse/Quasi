@@ -13,6 +13,7 @@ namespace Quasi::Text {
 
         StringWriter(FnRef<void(Str)> customWriter) : writer(customWriter) {}
     public:
+        static StringWriter FromWriter(FnRef<void(Str)> writer);
         static StringWriter WriteTo(String& string);
         static StringWriter WriteToFile(std::FILE* file);
         static StringWriter WriteToConsole();

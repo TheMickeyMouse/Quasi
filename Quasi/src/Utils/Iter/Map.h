@@ -28,12 +28,7 @@ namespace Quasi::Iter {
 
 namespace Quasi {
     template <class T, class Super>
-    template <FnArgs<T> F> Iter::Map<Super, F> IIterator<T, Super>::Map(F&& fn) const& {
+    template <FnArgs<T> F> Iter::Map<Super, F> IIterator<T, Super>::Map(F&& fn) const {
         return Iter::Maps::Iter(super(), std::forward<F>(fn));
-    }
-
-    template <class T, class Super>
-    template <FnArgs<T> F> Iter::Map<Super, F> IIterator<T, Super>::Map(F&& fn) && {
-        return Iter::Maps::Iter(std::move(super()), std::forward<F>(fn));
     }
 }

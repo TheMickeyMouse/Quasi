@@ -123,7 +123,7 @@ namespace Quasi {
         void SetNullImpl() { obj = nullptr; }
         void SetImpl(T& v) { obj = &v; }
     public:
-        bool Equals(OptRef r) const {
+        bool Equals(ConstRef r) const {
             return this->IsNull() ? r.IsNull() : r.HasValue() && *r == *obj;
         }
         bool RefEquals(OptRef r) const { return r.obj == obj; }

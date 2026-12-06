@@ -6,6 +6,10 @@
 #include "Utils/Text.h"
 
 namespace Quasi::Text {
+    StringWriter StringWriter::FromWriter(FnRef<void(Str)> writer) {
+        return { writer };
+    }
+
     StringWriter StringWriter::WriteTo(String& string) {
         return { FnRefs::FromRaw(&string, StringWriteCallback) };
     }

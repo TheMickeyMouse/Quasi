@@ -655,7 +655,7 @@ namespace Quasi {
         }
     };
 
-    template <class T, class Super> Vec<RemConst<T>> IContinuous<T, Super>::CollectToVec() const { return Vec<RemConst<T>>::New(*this); }
+    template <class T, class Super> Vec<RemConst<T>> IContinuous<T, Super>::CollectToVec() const { return Vec<RemConst<T>>::New(AsSpan()); }
     template <class T, class Super> Vec<RemConst<T>> IContinuous<T, Super>::MoveToVec() requires IsMut<T> { return Vec<RemConst<T>>::MoveNew(*this); }
     template <class T, class Super> Vec<RemConst<T>> IContinuous<T, Super>::Repeat(usize num) const {
         Vec rep = Vec<RemConst<T>>::WithCap(Length() * num);

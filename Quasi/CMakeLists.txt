@@ -200,6 +200,7 @@ set(ALL_FILES
         src/Utils/Iter/Chunks.h
         src/Utils/Text/UTF.h
         src/Utils/Text/UTF.cpp
+        src/Utils/Iter/Filter.h
 )
 
 add_library(${PROJECT_NAME} STATIC ${ALL_FILES})
