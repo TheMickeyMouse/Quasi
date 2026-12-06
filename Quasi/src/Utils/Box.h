@@ -45,32 +45,43 @@ namespace Quasi {
 
     template <class T> struct ArrayBox;
 
-    template <class T>
-    struct Box : IResource<T, Box<T>> {
+    struct GlobalDelete {
+        void operator()(auto* ptr) const { Memory::Free(ptr); }
+    };
+
+    template <class T, class A = GlobalDelete>
+    struct Box : IResource<T, Box<T, A>> {
         friend IResource<T, Box>;
     private:
         T* data = nullptr;
-        Box(T* data) : data(data) {}
+        [[no_unique_address]] A allocator = {};
+        Box(T* data, A alloc = {}) : data(data), allocator(std::move(alloc)) {}
     public:
         Box() : data(nullptr) {}
         Box(Nullptr) : data(nullptr) {}
         Box(Box&& box) noexcept { this->MoveConstructOp(box); }
-        template <Extends<T> Derived> Box(Box<Derived>&& box) : data(box.Release()) {}
+        template <Extends<T> Derived> Box(Box<Derived>&& box) : data(box.Release()), allocator(std::move(box.allocator)) {}
         Box& operator=(Box&& box) noexcept { this->MoveAssignOp(box); return *this; }
 
         static Box New        (T value)                 { return { Memory::Allocate<T>(std::move(value)) }; }
         static Box NewUninit  ()                        { return { Memory::AllocateUninit<T>() }; }
         static Box Build      (auto&&... args)          { return { Memory::Allocate<T>((decltype(args))args...) }; }
+        static Box NewIn      (A alloc, T value)        { return { Memory::Allocate<T>(std::move(value)),        std::move(alloc) }; }
+        static Box NewUninitIn(A alloc)                 { return { Memory::AllocateUninit<T>(),                  std::move(alloc) }; }
+        static Box BuildIn    (A alloc, auto&&... args) { return { Memory::Allocate<T>((decltype(args))args...), std::move(alloc) }; }
         static Box Own(Ref<T> data) { return { data.Address() }; }
         static Box Own(T* data)     { return { data }; }
+        static Box OwnIn(A alloc, Ref<T> data) { return { data.Address(), std::move(alloc) }; }
+        static Box OwnIn(A alloc, T* data)     { return { data, std::move(alloc) }; }
         static Box Empty()          { return {}; }
+        static Box EmptyIn(A alloc) { return { nullptr, std::move(alloc)}; }
     protected:
-        void CloseImpl() { Memory::Free(data); data = nullptr; }
+        void CloseImpl() { allocator(data); data = nullptr; }
 
         const T& GetImpl() const { return *data; }
         T& GetMutImpl() { return *data; }
 
-        void TransferImpl(Box& dst) { dst.data = data; data = nullptr; }
+        void TransferImpl(Box& dst) { dst.data = data; dst.allocator = std::move(allocator); data = nullptr; }
     public:
         T Extract() { T out = std::move(*data); CloseImpl(); return out; }
         [[nodiscard]] T* Release() { T* out = data; data = nullptr; return out; }
@@ -84,12 +95,15 @@ namespace Quasi {
         T* Data() { return data; }
         T* DataMut() { return data; }
 
+        const A& Allocator() const { return allocator; }
+        A& AllocatorMut() { return allocator; }
+
         void Write(T value) { Memory::ConstructMoveAt(std::move(value)); }
         void Replace(T* val) { CloseImpl(); data = val; }
         T*   Take   (T* val) { T* out = Release(); data = val; return out; }
-        void Swap(Box& other) { std::swap(data, other.data); }
+        void Swap(Box& other) { std::swap(data, other.data); std::swap(allocator, other.allocator); }
 
-        Box Clone() const { return Box::New(*data); }
+        Box Clone() const { return Box::NewIn(allocator, *data); }
 
         template <Extends<T> Derived> Box<Derived> Downcast() {
             Derived* dyn = dynamic_cast<Derived*>(data);
@@ -110,18 +124,23 @@ namespace Quasi {
 
         Span<const T> AsSpan() const;
         Span<T> AsSpanMut();
-        ArrayBox<T> IntoArrayBox();
+        ArrayBox<T> IntoArrayBox() requires SameAs<A, GlobalDelete>;
 
         [[nodiscard]] bool IsNull()    const { return data == nullptr; }
         [[nodiscard]] bool OwnsValue() const { return data != nullptr; }
 
         explicit operator bool() const { return data != nullptr; }
 
-        template <class _T> friend struct Box;
+        template <class _T, class _A> friend struct Box;
     };
 
     namespace Boxs {
         template <class T>
         Box<T> New(T val) { return Box<T>::New(std::move(val)); }
     }
+
+    struct MallocFreeDelete {
+        void operator()(auto* ptr) const { std::free(ptr); }
+    };
+    template <class T> using CBox = Box<T, MallocFreeDelete>;
 }
